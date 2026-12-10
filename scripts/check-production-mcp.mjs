@@ -9,15 +9,18 @@ const PROTOCOL = '2025-03-26';
 function latestFromIndex(html) {
   // The Astro blog index renders published posts in descending date order.
   // Read its first title link instead of RSS, which the MCP itself consumes.
-  const first = html.match(/<a class="title-link" href="(\/blog\/[a-z0-9-]+\/)"[^>]*>(?:(?!<\/a>)[\s\S])*?<h2[^>]*>([^<]+)<\/h2>/);
-  assert(first, 'Could not find a published entry in the blog index');
+  const firstLink = html.match(/<a class="title-link" href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+  assert(firstLink, 'Could not find a published entry in the blog index');
+  assert(/^\/blog\/[a-z0-9-]+\/$/.test(firstLink[1]), 'Invalid latest post URL in the blog index');
+  const first = firstLink[2].match(/<h2[^>]*>([^<]+)<\/h2>/);
+  assert(first, 'The latest blog link has no title');
   const entities = { amp: '&', lt: '<', gt: '>', apos: "'", quot: '"' };
-  const title = first[2].trim().replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (entity, code) =>
+  const title = first[1].trim().replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (entity, code) =>
     code.startsWith('#')
       ? String.fromCodePoint(code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : Number(code.slice(1)))
       : entities[code] ?? entity);
   assert(title, 'The latest blog title is empty');
-  return { title, link: new URL(first[1], SITE).href };
+  return { title, link: new URL(firstLink[1], SITE).href };
 }
 
 async function rpcPayload(response, id) {
@@ -100,8 +103,9 @@ async function check(expected, fetcher = fetch) {
   });
   assert(publicIndex.ok, 'Public blog returned HTTP ' + publicIndex.status);
   const live = latestFromIndex(await publicIndex.text());
-  assert.deepEqual(live, expected, 'Public blog does not yet match this deployment (latest title and URL)');
-  assert.deepEqual(await getMcpLatest(fetcher), expected, 'MCP is reachable but returned the wrong latest title or URL');
+  assert.deepEqual(live, expected, 'Public blog does not yet match this deployment: expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(live));
+  const mcpLatest = await getMcpLatest(fetcher);
+  assert.deepEqual(mcpLatest, expected, 'MCP is reachable but returned the wrong latest title or URL: expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(mcpLatest));
 }
 
 async function selfTest() {

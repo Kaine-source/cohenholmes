@@ -27,4 +27,6 @@ jobs:
         run: node tests/validate-site.mjs
 
       - name: Test production MCP health check
-        run: node scripts/check-production-mcp.mjs --self-test
+        run: |
+          node scripts/check-production-mcp.mjs --self-test
+          node scripts/check-production-mcp.mjs --expected dist/blog/index.html
