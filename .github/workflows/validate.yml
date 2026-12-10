@@ -25,3 +25,6 @@ jobs:
 
       - name: Validate routes, privacy, CSP and scoring
         run: node tests/validate-site.mjs
+
+      - name: Test production MCP health check
+        run: node scripts/check-production-mcp.mjs --self-test

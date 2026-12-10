@@ -68,3 +68,15 @@ npm run deploy
 Requires a Cloudflare account authenticated via `wrangler login` (or `CLOUDFLARE_API_TOKEN`
 in the environment) with permission to create Workers. `SITE_URL` for production is set
 in `wrangler.toml`, not passed at deploy time.
+
+## Production health check
+
+After a successful Pages production deploy, the GitHub Actions workflow compares the
+newest post built by Astro with both the live blog index and the public Worker's
+`get_latest_post` MCP response. The independent index comparison catches cases
+where the RSS-backed Worker is stale even though Pages is live. The check needs no
+Cloudflare credentials, reports failures in the Actions run, and does not roll
+back the site. The Worker is still deployed separately.
+
+Run the check's offline regression cases from the repository root with
+`node scripts/check-production-mcp.mjs --self-test`.
