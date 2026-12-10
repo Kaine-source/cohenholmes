@@ -4,7 +4,7 @@ description: "What quantum computers could change about encryption and digital s
 pubDate: 2026-12-10
 author: "Kaine Cohen"
 tags: ["Security", "Cryptography"]
-draft: true
+draft: false
 ---
 
 A trade secret sent to a supplier today might still matter in 20 years. Before I ask whether the connection needs a quantum-safe upgrade, I want to know who has a copy, where it ended up, and how long it needs to stay confidential. None of those questions need a quantum computer to be worth asking.
@@ -24,6 +24,8 @@ Bitcoin is a useful example of the signature problem. The ledger is public; the 
 ## Start with the data, then follow the cryptography
 
 If someone records vulnerable encrypted traffic today, switching algorithms next year won’t change the copy they already took. That's the idea behind “harvest now, decrypt later”. How much it matters depends on how long the information needs to stay secret. Keeping a record for seven years and needing it to stay confidential for 20 are two different questions. And stronger cryptography won’t close a sharing link you left open.
+
+![Before migration, the connection uses vulnerable public-key algorithms. After migration, post-quantum key establishment protects new traffic but cannot protect a copy already captured.](/blog/diagrams/pqc-before-after.svg)
 
 If I were starting tomorrow, I’d pick one service that handles sensitive information and ask:
 
