@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 365" width="480" height="365" role="img" aria-labelledby="title desc">
+  <title id="title">What changes after a post-quantum migration?</title>
+  <desc id="desc">Securely migrated connections protect new traffic against future quantum attacks. The upgrade does not change copies of older traffic already captured.</desc>
+  <rect x="1" y="1" width="478" height="363" rx="15" fill="#FCFAF6" stroke="#E3DFD3" stroke-width="2"/>
+  <rect x="22" y="22" width="436" height="104" rx="9" fill="#F2ECE3"/>
+  <rect x="22" y="142" width="436" height="104" rx="9" fill="#E7EEF0"/>
+  <path d="M24 273h432" stroke="#C7BDB0" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif" fill="#1A1A2E">
+    <text x="38" y="53" font-size="17" font-weight="700" fill="#8B431F">BEFORE MIGRATION</text>
+    <text x="38" y="82" font-size="20">Connection uses vulnerable</text>
+    <text x="38" y="107" font-size="20">public-key algorithms.</text>
+    <text x="38" y="173" font-size="17" font-weight="700" fill="#325560">AFTER MIGRATION</text>
+    <text x="38" y="202" font-size="20">New traffic uses post-quantum</text>
+    <text x="38" y="227" font-size="20">key establishment.</text>
+    <text x="38" y="305" font-size="20" font-weight="700">Already captured?</text>
+    <text x="38" y="334" font-size="19">The upgrade cannot protect that copy.</text>
+  </g>
+</svg>
