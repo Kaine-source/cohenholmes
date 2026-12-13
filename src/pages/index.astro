@@ -34,67 +34,45 @@ const [latestPost] = (await getCollection('blog', ({ data }) => !data.draft))
 
   <section class="hero" id="intro">
     <p class="eyebrow">Security, identity, AI</p>
-    <h1>Notes and tools on <em>security</em>, identity, and the strange, useful edges of <em>AI</em>.</h1>
+    <h1>Practical tools and field notes for <em>Microsoft 365</em> security, identity and AI governance.</h1>
 
     <p class="intro">
-      CohenHolmes collects writing on identity, security and AI governance across Microsoft
-      365, plus a few interactive tools built to answer real questions properly. There's
-      also an MCP server so your own AI agent can read the writing directly.
+      Draft a Conditional Access policy or see how ready you are to govern AI.
+      Both tools run in your browser. No account, and nothing you enter is submitted.
     </p>
 
     <div class="actions">
-      <a class="button primary" href="/blog">Read the writing</a>
-      <a class="button" href="/about">About the person behind it →</a>
+      <a class="button primary" href="#tools">Explore the tools</a>
+      <a class="button" href="/blog">Read the blog</a>
     </div>
   </section>
 
-  <section class="section" id="focus">
+  <section class="section" id="tools" aria-labelledby="tools-heading">
     <div class="section-head">
-      <h2>What's here</h2>
+      <h2 id="tools-heading">Tools</h2>
     </div>
 
     <div class="grid">
       <article class="card">
         <div class="kicker">Identity</div>
-        <p>MFA is step one. The real skill is Conditional Access that doesn't lock you out while it's actually working.</p>
+        <h3>Conditional Access Policy Builder</h3>
+        <p>Start with a Microsoft baseline and see what it looks like as Graph JSON. It won’t connect to your tenant or apply a policy.</p>
+        <div class="card-links">
+          <a class="tool-link" href="/ca-builder">Open the builder <span aria-hidden="true">→</span></a>
+          <a href="/blog/ca-where-to-start/">Read the Conditional Access starting guide</a>
+        </div>
       </article>
 
       <article class="card">
-        <div class="kicker">Security</div>
-        <p>A legacy protocol nobody turned off, or a service account with a password from 2019 — that's behind most incidents I've seen, not something clever.</p>
+        <div class="kicker">AI governance</div>
+        <h3>AI Governance Readiness Check</h3>
+        <p>Answer 12 questions in about five minutes. Get a breakdown by area and three practical next steps.</p>
+        <div class="card-links">
+          <a class="tool-link" href="/ai-governance-check">Check your AI readiness <span aria-hidden="true">→</span></a>
+          <a href="/blog/ai-governance-keeping-pace/">Read about the gaps in AI governance</a>
+        </div>
       </article>
-
-      <article class="card">
-        <div class="kicker">AI</div>
-        <p>The interesting question isn't whether Copilot can draft the email. It's what happens to everything it read to do it.</p>
-      </article>
-
-      <a class="card" href="/ca-builder">
-        <div class="kicker">Tooling</div>
-        <p>An interactive Conditional Access Policy Builder — plain-English input, live Microsoft Graph-style JSON out.</p>
-        <span class="trust">Free · nothing submitted</span>
-        <span class="more">Open the builder →</span>
-      </a>
-
-      <a class="card" href="/ai-governance-check">
-        <div class="kicker">AI Governance</div>
-        <p>A private, browser-only readiness check across data, identity, governance, agents and human oversight.</p>
-        <span class="trust">Free · nothing submitted</span>
-        <span class="more">Check your readiness →</span>
-      </a>
-
-      <a class="card" href="/mcp">
-        <div class="kicker">For agents</div>
-        <p>This blog has an MCP server in front of it — connect your own AI agent and have it read the writing directly.</p>
-        <span class="trust">Read-only · no account needed</span>
-        <span class="more">Connect your agent →</span>
-      </a>
     </div>
-
-    <p class="story">
-      <strong>The tools are the same instinct as the writing, made clickable</strong> — meant
-      to answer a real question, not pad out a portfolio.
-    </p>
   </section>
 
   <section class="section" id="writing">
@@ -106,18 +84,17 @@ const [latestPost] = (await getCollection('blog', ({ data }) => !data.draft))
       Notes on identity, security, and where AI fits in — usually working something out
       in public rather than reporting back once it's tidy.
     </p>
-    <p class="story">
-      Longer writing lives at the blog, hosted here rather than anywhere else.
-    </p>
-
     <div class="links">
-      <a href="/blog">Read the blog →</a>
+      <a href="/blog">All posts →</a>
       {latestPost && (
         <a href={`/blog/${latestPost.data.slug ?? latestPost.id}/`}>
           Latest: {latestPost.data.title} →
         </a>
       )}
     </div>
+    <p class="story">
+      Prefer to read through an AI tool? <a href="/mcp">Connect to the read-only blog MCP</a>.
+    </p>
   </section>
 </BaseLayout>
 
@@ -133,7 +110,7 @@ const [latestPost] = (await getCollection('blog', ({ data }) => !data.draft))
     color:var(--accent-text);
   }
   h1{
-    max-width:16ch;
+    max-width:24ch;
   }
   h1 em{ font-style:italic; font-weight:500; color:var(--accent); }
 
@@ -172,7 +149,7 @@ const [latestPost] = (await getCollection('blog', ({ data }) => !data.draft))
   .button.primary:hover{ background:var(--accent-text); border-color:var(--accent-text); color:#fff; }
   .button:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
 
-  .section{ margin-top:84px; }
+  .section{ margin-top:64px; scroll-margin-top:96px; }
   .section-head{
     display:flex;
     align-items:flex-end;
@@ -186,7 +163,7 @@ const [latestPost] = (await getCollection('blog', ({ data }) => !data.draft))
 
   .grid{
     display:grid;
-    grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns:repeat(auto-fit, minmax(min(100%, 260px), 1fr));
     gap:18px;
   }
   .card{
@@ -196,36 +173,20 @@ const [latestPost] = (await getCollection('blog', ({ data }) => !data.draft))
     padding:22px 20px;
     box-shadow:0 8px 18px rgba(15,30,51,0.06);
   }
-  a.card{
-    text-decoration:none;
-    transition:transform 0.2s ease, border-color 0.2s ease;
-  }
-  a.card:hover{ transform:translateY(-2px); border-color:var(--accent); }
-  a.card:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
   .card .kicker{
-    font-family:var(--font-body);
     color:var(--accent-text);
-    font-weight:500;
     font-size:0.72rem;
+    font-weight:500;
     letter-spacing:0.11em;
     text-transform:uppercase;
     margin-bottom:10px;
   }
+  .card h3{ margin:0 0 10px; font-size:1.25rem; }
   .card p{ margin:0; color:#4A4A5A; font-size:0.95rem; }
-  .card .trust{
-    display:block;
-    margin-top:10px;
-    font-family:var(--font-mono);
-    font-size:0.7rem;
-    letter-spacing:0.03em;
-    color:#6B6975;
-  }
-  .card .more{
-    display:inline-block;
-    margin-top:8px;
-    font-size:0.85rem;
-    color:var(--navy);
-  }
+  .card-links{ display:grid; gap:9px; justify-items:start; margin-top:16px; }
+  .card-links a{ font-size:0.9rem; text-underline-offset:0.18em; }
+  .card-links .tool-link{ font-weight:600; }
+  .card-links a:focus-visible, .story a:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
 
   .story{
     max-width:68ch;
