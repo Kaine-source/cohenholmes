@@ -4,10 +4,9 @@ import { hashIp, timingSafeEqual } from './crypto.ts';
 import {
   getApprovedComments,
   getPendingCount,
-  insertPendingComment,
-  isRateLimited,
   listPendingComments,
   setCommentStatus,
+  tryInsertComment,
 } from './db.ts';
 import { verifyTurnstile } from './turnstile.ts';
 import type { Env } from './types.ts';
@@ -61,11 +60,11 @@ async function handlePostComment(request: Request, env: Env): Promise<Response> 
   if (!turnstileOk) return json({ error: 'Turnstile verification failed' }, env, { status: 403 });
 
   const ipHash = await hashIp(ip, env.IP_HASH_SECRET);
-  if (await isRateLimited(env, ipHash)) {
+  const inserted = await tryInsertComment(env, { postPath: path, name: name || null, message, ipHash });
+  if (!inserted) {
     return json({ error: 'Too many comments from this address — try again later' }, env, { status: 429 });
   }
 
-  await insertPendingComment(env, { postPath: path, name: name || null, message, ipHash });
   return json({ status: 'pending' }, env, { status: 201 });
 }
 

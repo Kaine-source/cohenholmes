@@ -39,19 +39,20 @@ function createFakeD1() {
           throw new Error(`Unhandled .all() query: ${query}`);
         },
         async first() {
-          if (query.startsWith('SELECT COUNT(*) as count FROM comments WHERE ip_hash')) {
-            const [ipHash, since] = args;
-            return { count: rows.filter((r) => r.ip_hash === ipHash && r.created_at > since).length };
-          }
           if (query.startsWith("SELECT COUNT(*) as count FROM comments WHERE status = 'pending'")) {
             return { count: rows.filter((r) => r.status === 'pending').length };
           }
           throw new Error(`Unhandled .first() query: ${query}`);
         },
         async run() {
-          if (query.startsWith('INSERT INTO comments')) {
-            const [id, post_path, name, message, created_at, status, ip_hash, ip_hash_created_at] = args;
-            rows.push({ id, post_path, name, message, created_at, status, ip_hash, ip_hash_created_at });
+          // A real async I/O delay here, so that anything which read a count and then
+          // wrote a separate insert (rather than one atomic statement) would race.
+          await new Promise((resolve) => setTimeout(resolve, Math.random() * 5));
+          if (query.startsWith('INSERT INTO comments (id, post_path, name, message, created_at, status, ip_hash, ip_hash_created_at) SELECT')) {
+            const [id, post_path, name, message, created_at, ip_hash, ip_hash_created_at, rateIpHash, since, limit] = args;
+            const countInWindow = rows.filter((r) => r.ip_hash === rateIpHash && r.created_at > since).length;
+            if (countInWindow >= limit) return { meta: { changes: 0 } };
+            rows.push({ id, post_path, name, message, created_at, status: 'pending', ip_hash, ip_hash_created_at });
             return { meta: { changes: 1 } };
           }
           if (query.startsWith('UPDATE comments SET status')) {
@@ -180,6 +181,30 @@ const fourthPost = await worker.fetch(
 );
 assert(fourthPost.status === 429, `Expected the 4th post within 10 minutes to be rate-limited, got ${fourthPost.status}`);
 
+// Rate limiting must hold under genuine concurrency, not just sequential requests —
+// the check and the insert are one atomic SQL statement precisely so that 6
+// simultaneous submissions from the same IP can't all read "count < 3" before any
+// of them have written. Regression test for a real finding from PR review.
+const concurrentResults = await Promise.all(
+  Array.from({ length: 6 }, (_, i) =>
+    worker.fetch(
+      new Request(`${BASE}/api/comments`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': '9.9.9.9' },
+        body: JSON.stringify({ path: '/blog/concurrent/', message: `Concurrent ${i}`, turnstileToken: 'valid-token' }),
+      }),
+      env
+    )
+  )
+);
+const concurrentStatuses = concurrentResults.map((r) => r.status).sort();
+const accepted = concurrentStatuses.filter((s) => s === 201).length;
+const limited = concurrentStatuses.filter((s) => s === 429).length;
+assert(
+  accepted === 3 && limited === 3,
+  `Expected exactly 3 accepted and 3 rate-limited under concurrency, got statuses: ${concurrentStatuses.join(', ')}`
+);
+
 // pending-count: wrong bearer rejected, correct bearer returns the right count
 const badBearer = await worker.fetch(
   new Request(`${BASE}/api/comments/pending-count`, { headers: { authorization: 'Bearer wrong' } }),
@@ -192,7 +217,7 @@ const goodBearer = await worker.fetch(
   env
 );
 const pendingCount = await goodBearer.json();
-assert(pendingCount.pending === 3, `Expected 3 pending comments, got ${pendingCount.pending}`);
+assert(pendingCount.pending === 6, `Expected 6 pending comments (3 from /blog/foo/ + 3 from the concurrency test), got ${pendingCount.pending}`);
 
 // Admin API: no Access JWT rejected
 const adminNoAuth = await worker.fetch(new Request(`${BASE}/admin/api/comments`), env);
@@ -214,7 +239,7 @@ const adminList = await worker.fetch(
 );
 assert(adminList.status === 200, `Expected 200 listing pending comments, got ${adminList.status}`);
 const pending = await adminList.json();
-assert(pending.length === 3, `Expected 3 pending comments in the admin list, got ${pending.length}`);
+assert(pending.length === 6, `Expected 6 pending comments in the admin list, got ${pending.length}`);
 
 // Approve one, then confirm it shows up via the public GET and no longer in admin's pending list
 const toApprove = pending[0].id;
@@ -237,7 +262,7 @@ const adminListAfter = await worker.fetch(
   env
 );
 const pendingAfter = await adminListAfter.json();
-assert(pendingAfter.length === 2, `Expected 2 still pending after approving one, got ${pendingAfter.length}`);
+assert(pendingAfter.length === 5, `Expected 5 still pending after approving one, got ${pendingAfter.length}`);
 
 // Approving the same comment again fails — it's no longer pending
 const reapprove = await worker.fetch(

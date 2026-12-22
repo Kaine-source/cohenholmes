@@ -12,30 +12,25 @@ export async function getApprovedComments(env: Env, postPath: string): Promise<P
   return results;
 }
 
-export async function countRecentPostsFromIp(env: Env, ipHash: string): Promise<number> {
-  const since = Date.now() - RATE_LIMIT_WINDOW_MS;
-  const row = await env.DB.prepare('SELECT COUNT(*) as count FROM comments WHERE ip_hash = ? AND created_at > ?')
-    .bind(ipHash, since)
-    .first<{ count: number }>();
-  return row?.count ?? 0;
-}
-
-export async function isRateLimited(env: Env, ipHash: string): Promise<boolean> {
-  return (await countRecentPostsFromIp(env, ipHash)) >= RATE_LIMIT_MAX_POSTS;
-}
-
-export async function insertPendingComment(
+// The rate-limit check and the insert are a single SQL statement, not a separate
+// SELECT COUNT followed by an INSERT — D1 serialises writes to one database, so an
+// atomic "insert only if the count is still under the limit" statement can't be
+// raced by concurrent requests the way two separate round-trips could be.
+export async function tryInsertComment(
   env: Env,
   params: { postPath: string; name: string | null; message: string; ipHash: string }
-): Promise<string> {
+): Promise<{ id: string } | null> {
   const id = crypto.randomUUID();
   const now = Date.now();
-  await env.DB.prepare(
-    'INSERT INTO comments (id, post_path, name, message, created_at, status, ip_hash, ip_hash_created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  const since = now - RATE_LIMIT_WINDOW_MS;
+  const result = await env.DB.prepare(
+    `INSERT INTO comments (id, post_path, name, message, created_at, status, ip_hash, ip_hash_created_at)
+     SELECT ?, ?, ?, ?, ?, 'pending', ?, ?
+     WHERE (SELECT COUNT(*) FROM comments WHERE ip_hash = ? AND created_at > ?) < ?`
   )
-    .bind(id, params.postPath, params.name, params.message, now, 'pending', params.ipHash, now)
+    .bind(id, params.postPath, params.name, params.message, now, params.ipHash, now, params.ipHash, since, RATE_LIMIT_MAX_POSTS)
     .run();
-  return id;
+  return (result.meta.changes ?? 0) > 0 ? { id } : null;
 }
 
 export async function getPendingCount(env: Env): Promise<number> {
