@@ -106,7 +106,16 @@ globalThis.fetch = async (input, init) => {
   const url = typeof input === 'string' ? input : input.url;
   if (url.startsWith('https://challenges.cloudflare.com/turnstile/v0/siteverify')) {
     const body = new URLSearchParams(init?.body ?? '');
-    return new Response(JSON.stringify({ success: body.get('response') === 'valid-token' }), { status: 200 });
+    const token = body.get('response');
+    if (token === 'valid-token') {
+      return new Response(JSON.stringify({ success: true, hostname: 'cohenholmes.co.uk' }), { status: 200 });
+    }
+    if (token === 'wrong-hostname-token') {
+      // A token Turnstile considers valid, but issued for a different hostname —
+      // exercises the hostname check independently of success/failure.
+      return new Response(JSON.stringify({ success: true, hostname: 'not-cohenholmes.co.uk' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ success: false }), { status: 200 });
   }
   if (url === `https://${TEAM_DOMAIN}/cdn-cgi/access/certs`) {
     return new Response(JSON.stringify({ keys: [{ kid: KID, kty: publicJwk.kty, n: publicJwk.n, e: publicJwk.e }] }), {
@@ -143,6 +152,49 @@ const noTurnstile = await worker.fetch(
   env
 );
 assert(noTurnstile.status === 403, `Expected 403 for a bad Turnstile token, got ${noTurnstile.status}`);
+
+// Path validation: only /blog/<slug>/ shapes, and at most 200 characters
+const invalidPathPost = await worker.fetch(
+  new Request(`${BASE}/api/comments`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': '5.5.5.1' },
+    body: JSON.stringify({ path: '/not-blog/foo', message: 'Hello', turnstileToken: 'valid-token' }),
+  }),
+  env
+);
+assert(invalidPathPost.status === 400, `Expected 400 for a path outside /blog/..., got ${invalidPathPost.status}`);
+
+const tooLongPathPost = await worker.fetch(
+  new Request(`${BASE}/api/comments`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': '5.5.5.2' },
+    body: JSON.stringify({ path: '/blog/' + 'a'.repeat(250), message: 'Hello', turnstileToken: 'valid-token' }),
+  }),
+  env
+);
+assert(tooLongPathPost.status === 400, `Expected 400 for a path over 200 characters, got ${tooLongPathPost.status}`);
+
+const invalidPathGet = await worker.fetch(new Request(`${BASE}/api/comments?path=/not-blog/foo`), env);
+assert(invalidPathGet.status === 400, `Expected 400 for GET with an invalid path, got ${invalidPathGet.status}`);
+
+// Turnstile hostname check: a token valid for a different hostname must be rejected
+// even though Turnstile itself reports success
+const wrongHostnamePost = await worker.fetch(
+  new Request(`${BASE}/api/comments`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': '5.5.5.3' },
+    body: JSON.stringify({ path: '/blog/foo/', message: 'Hello', turnstileToken: 'wrong-hostname-token' }),
+  }),
+  env
+);
+assert(
+  wrongHostnamePost.status === 403,
+  `Expected 403 for a Turnstile token issued for the wrong hostname, got ${wrongHostnamePost.status}`
+);
+
+// None of the rejected posts above should have inserted anything
+const listAfterRejections = await worker.fetch(new Request(`${BASE}/api/comments?path=/blog/foo/`), env);
+assert((await listAfterRejections.json()).length === 0, 'Rejected posts must not have inserted any comment');
 
 // Valid post goes in as pending, not yet visible via the public GET
 const postOk = await worker.fetch(
@@ -241,12 +293,42 @@ assert(adminList.status === 200, `Expected 200 listing pending comments, got ${a
 const pending = await adminList.json();
 assert(pending.length === 6, `Expected 6 pending comments in the admin list, got ${pending.length}`);
 
-// Approve one, then confirm it shows up via the public GET and no longer in admin's pending list
+// Admin POSTs must check Origin — Access's cookie rides along automatically, so
+// without this a cross-site page could still trigger a moderation action (CSRF).
 const toApprove = pending[0].id;
-const approveRes = await worker.fetch(
+const wrongOrigin = await worker.fetch(
+  new Request(`${BASE}/admin/api/comments/${toApprove}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'cf-access-jwt-assertion': adminJwt, origin: 'https://evil.example' },
+    body: JSON.stringify({ status: 'approved' }),
+  }),
+  env
+);
+assert(wrongOrigin.status === 403, `Expected 403 for an admin POST with the wrong Origin, got ${wrongOrigin.status}`);
+
+const missingOrigin = await worker.fetch(
   new Request(`${BASE}/admin/api/comments/${toApprove}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'cf-access-jwt-assertion': adminJwt },
+    body: JSON.stringify({ status: 'approved' }),
+  }),
+  env
+);
+assert(missingOrigin.status === 403, `Expected 403 for an admin POST with no Origin header, got ${missingOrigin.status}`);
+
+// Neither of those should have actually moderated the comment
+const stillPending = await worker.fetch(
+  new Request(`${BASE}/admin/api/comments`, { headers: { 'cf-access-jwt-assertion': adminJwt } }),
+  env
+);
+assert((await stillPending.json()).length === 6, 'A rejected-origin request must not have moderated the comment');
+
+// Approve one (with the correct Origin this time), then confirm it shows up via the
+// public GET and no longer in admin's pending list
+const approveRes = await worker.fetch(
+  new Request(`${BASE}/admin/api/comments/${toApprove}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'cf-access-jwt-assertion': adminJwt, origin: env.ALLOWED_ORIGIN },
     body: JSON.stringify({ status: 'approved' }),
   }),
   env
@@ -268,7 +350,7 @@ assert(pendingAfter.length === 5, `Expected 5 still pending after approving one,
 const reapprove = await worker.fetch(
   new Request(`${BASE}/admin/api/comments/${toApprove}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'cf-access-jwt-assertion': adminJwt },
+    headers: { 'content-type': 'application/json', 'cf-access-jwt-assertion': adminJwt, origin: env.ALLOWED_ORIGIN },
     body: JSON.stringify({ status: 'approved' }),
   }),
   env
@@ -282,5 +364,5 @@ assert(adminPage.status === 200 && (await adminPage.text()).includes('Pending co
 globalThis.fetch = realFetch;
 
 console.log(
-  'Comments worker smoke test passed: CORS, Turnstile gating, rate limiting, pending-count auth, Access JWT verification (including wrong-email rejection), and the full approve/reject moderation flow.'
+  'Comments worker smoke test passed: CORS, path validation (shape and length), Turnstile gating (including hostname mismatch), rate limiting (including under concurrency), admin Origin checking (CSRF), pending-count auth, Access JWT verification (including wrong-email rejection), and the full approve/reject moderation flow.'
 );

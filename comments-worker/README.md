@@ -33,10 +33,11 @@ a **secret key** (goes in step 5 below, never in frontend code).
 
 ## 4. Set up Cloudflare Access for `/admin`
 
+The Worker is routed onto `cohenholmes.co.uk` itself (not `*.workers.dev` — see
+`wrangler.toml`'s `routes`), so Access protects that same hostname:
+
 In Zero Trust → Access → Applications → Add an application → Self-hosted:
-- Hostname: wherever this Worker ends up (its `*.workers.dev` URL, or a custom
-  domain if you bind one — a custom domain makes this step and the URL nicer, but
-  isn't required)
+- Hostname: `cohenholmes.co.uk`
 - Path: `/admin*`
 - Policy: Allow, include → Emails → `kaine.cohen@cohenholmes.co.uk`
 - Identity provider: add Entra ID under Zero Trust → Settings → Authentication if
@@ -62,8 +63,20 @@ npm install
 npm run deploy
 ```
 
-Tell me the Worker's URL once this is live and I'll wire the frontend (blog post
-pages) and the Pi's pending-count endpoint to it.
+Since this deploys onto `routes` on your existing `cohenholmes.co.uk` zone rather
+than a `*.workers.dev` subdomain, Cloudflare needs the Worker Routes feature
+enabled for that zone (it usually already is) and the route patterns to not
+collide with anything else — `/api/comments*` and `/admin*` shouldn't clash with
+the Pages site's own routes, but worth a check in the dashboard after first
+deploy that both resolve to this Worker rather than 404ing on Pages.
+
+Tell me once this is live and I'll wire the frontend (blog post pages) and the
+Pi's pending-count endpoint to it — no separate URL needed since it's all under
+`cohenholmes.co.uk` now.
+
+A daily cron (3am UTC) clears the stored IP hash on any comment older than 30
+days and deletes rejected comments older than 30 days — nothing to set up for
+this beyond the deploy itself.
 
 ## Local development
 
@@ -88,13 +101,22 @@ the full submit → moderate → approve flow including a real RS256-signed JWT.
 ## API
 
 - `GET /api/comments?path=/blog/some-post/` — approved comments for that post.
-- `POST /api/comments` — `{ path, name?, message, turnstileToken }`. Requires a
-  valid Turnstile token; 3 posts per IP per 10 minutes; saved as `pending`.
+  `path` must match `^/blog/[a-z0-9-]+/?$` and be at most 200 characters.
+- `POST /api/comments` — `{ path, name?, message, turnstileToken }`. `path`
+  validated the same way; requires a Turnstile token that both verifies and
+  reports `hostname: "cohenholmes.co.uk"` (stops a token issued for a different
+  site being replayed here); 3 posts per IP per 10 minutes, enforced as a single
+  atomic insert so concurrent requests can't race past the limit; saved as
+  `pending`.
 - `GET /api/comments/pending-count` — `Authorization: Bearer <PI_BEARER_TOKEN>`.
   Returns `{"pending": n}`.
 - `GET /admin` — moderation UI, behind Cloudflare Access.
-- `GET /admin/api/comments` / `POST /admin/api/comments/:id` — behind Access,
-  used by the admin UI.
+- `GET /admin/api/comments` — behind Access, used by the admin UI.
+- `POST /admin/api/comments/:id` — behind Access, and also requires the request's
+  `Origin` header to be `https://cohenholmes.co.uk` (Access's session cookie rides
+  along automatically, so without this a cross-site page could still trigger a
+  moderation action — this check is the CSRF defence).
 
 No raw IP addresses or email addresses are ever stored — only an HMAC of the IP,
-used solely for the rate-limit window.
+used solely for the rate-limit window, and cleared automatically after 30 days.
+Rejected comments are deleted outright after the same 30 days.

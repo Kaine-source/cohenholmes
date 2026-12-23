@@ -5,11 +5,13 @@ import {
   getApprovedComments,
   getPendingCount,
   listPendingComments,
+  runRetentionCleanup,
   setCommentStatus,
   tryInsertComment,
 } from './db.ts';
 import { verifyTurnstile } from './turnstile.ts';
 import type { Env } from './types.ts';
+import { isValidPostPath } from './validation.ts';
 
 const MAX_NAME_LENGTH = 60;
 const MAX_MESSAGE_LENGTH = 1500;
@@ -32,6 +34,7 @@ function json(data: unknown, env: Env, init: ResponseInit = {}): Response {
 async function handleGetComments(request: Request, env: Env): Promise<Response> {
   const path = new URL(request.url).searchParams.get('path');
   if (!path) return json({ error: 'Missing path parameter' }, env, { status: 400 });
+  if (!isValidPostPath(path)) return json({ error: 'Invalid path' }, env, { status: 400 });
   const comments = await getApprovedComments(env, path);
   return json(comments, env);
 }
@@ -53,10 +56,12 @@ async function handlePostComment(request: Request, env: Env): Promise<Response> 
   if (message.length > MAX_MESSAGE_LENGTH) {
     return json({ error: `message must be ${MAX_MESSAGE_LENGTH} characters or fewer` }, env, { status: 400 });
   }
+  if (!isValidPostPath(path)) return json({ error: 'Invalid path' }, env, { status: 400 });
 
   const ip = request.headers.get('cf-connecting-ip') ?? '0.0.0.0';
+  const expectedHostname = new URL(env.ALLOWED_ORIGIN).hostname;
 
-  const turnstileOk = await verifyTurnstile(turnstileToken, env.TURNSTILE_SECRET_KEY, ip);
+  const turnstileOk = await verifyTurnstile(turnstileToken, env.TURNSTILE_SECRET_KEY, ip, expectedHostname);
   if (!turnstileOk) return json({ error: 'Turnstile verification failed' }, env, { status: 403 });
 
   const ipHash = await hashIp(ip, env.IP_HASH_SECRET);
@@ -91,6 +96,13 @@ async function handleAdminList(request: Request, env: Env): Promise<Response> {
 }
 
 async function handleAdminModerate(request: Request, env: Env, id: string): Promise<Response> {
+  // Cloudflare Access authenticates via a cookie that browsers attach automatically,
+  // so without this check a malicious page could still ride that cookie to submit a
+  // moderation action on the admin's behalf (CSRF) even though Access itself would
+  // let the request through. Checked before the (costlier) Access JWT verification.
+  if (request.headers.get('origin') !== env.ALLOWED_ORIGIN) {
+    return json({ error: 'Invalid origin' }, env, { status: 403 });
+  }
   if (!(await requireAccess(request, env))) return json({ error: 'Unauthorized' }, env, { status: 401 });
   let body: { status?: unknown };
   try {
@@ -128,5 +140,11 @@ export default {
     }
 
     return new Response('Not found', { status: 404 });
+  },
+
+  // Daily, per wrangler.toml's `[triggers]` cron — see db.ts's runRetentionCleanup
+  // for what it clears and why.
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(runRetentionCleanup(env));
   },
 };

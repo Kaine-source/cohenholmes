@@ -25,8 +25,8 @@ interface AccessClaims {
 let cachedCerts: { fetchedAt: number; certs: AccessCertsResponse } | null = null;
 const CERTS_TTL_MS = 60 * 60 * 1000;
 
-async function getCerts(teamDomain: string): Promise<AccessCertsResponse> {
-  if (cachedCerts && Date.now() - cachedCerts.fetchedAt < CERTS_TTL_MS) {
+async function getCerts(teamDomain: string, forceRefresh = false): Promise<AccessCertsResponse> {
+  if (!forceRefresh && cachedCerts && Date.now() - cachedCerts.fetchedAt < CERTS_TTL_MS) {
     return cachedCerts.certs;
   }
   const response = await fetch(`https://${teamDomain}/cdn-cgi/access/certs`);
@@ -76,8 +76,14 @@ export async function verifyAccessJwt(
   if (!aud.includes(env.ACCESS_AUD)) return null;
   if (!claims.email || claims.email.toLowerCase() !== env.ADMIN_EMAIL.toLowerCase()) return null;
 
-  const certs = await getCerts(env.ACCESS_TEAM_DOMAIN);
-  const jwk = certs.keys.find((k) => k.kid === header.kid);
+  let certs = await getCerts(env.ACCESS_TEAM_DOMAIN);
+  let jwk = certs.keys.find((k) => k.kid === header.kid);
+  if (!jwk) {
+    // The signing key may have rotated since our cache was last refreshed —
+    // refetch once before concluding the JWT is actually invalid.
+    certs = await getCerts(env.ACCESS_TEAM_DOMAIN, true);
+    jwk = certs.keys.find((k) => k.kid === header.kid);
+  }
   if (!jwk) return null;
 
   const key = await crypto.subtle.importKey(

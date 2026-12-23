@@ -46,6 +46,22 @@ export async function listPendingComments(env: Env): Promise<CommentRow[]> {
   return results;
 }
 
+const RETENTION_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+// Run daily (see the `scheduled` export in index.ts). The IP hash is only ever
+// needed for the 10-minute rate-limit window, so there's no reason to keep it
+// once a comment is 30 days old — clearing it to '' (rather than requiring a
+// schema change to allow NULL) satisfies the NOT NULL constraint. Rejected
+// comments older than 30 days are deleted outright; approved and still-pending
+// ones are left alone.
+export async function runRetentionCleanup(env: Env): Promise<void> {
+  const cutoff = Date.now() - RETENTION_WINDOW_MS;
+  await env.DB.batch([
+    env.DB.prepare("UPDATE comments SET ip_hash = '' WHERE ip_hash_created_at < ? AND ip_hash != ''").bind(cutoff),
+    env.DB.prepare("DELETE FROM comments WHERE status = 'rejected' AND created_at < ?").bind(cutoff),
+  ]);
+}
+
 export async function setCommentStatus(
   env: Env,
   id: string,

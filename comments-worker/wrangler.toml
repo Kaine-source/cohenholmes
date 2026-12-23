@@ -1,6 +1,17 @@
 name = "cohenholmes-comments"
 main = "src/index.ts"
 compatibility_date = "2026-12-22"
+workers_dev = false
+
+routes = [
+  { pattern = "cohenholmes.co.uk/api/comments*", zone_name = "cohenholmes.co.uk" },
+  { pattern = "cohenholmes.co.uk/admin*", zone_name = "cohenholmes.co.uk" }
+]
+
+[triggers]
+# Daily retention cleanup (clears ip_hash after 30 days, deletes rejected
+# comments older than 30 days) — see db.ts's runRetentionCleanup.
+crons = ["0 3 * * *"]
 
 [[d1_databases]]
 binding = "DB"
