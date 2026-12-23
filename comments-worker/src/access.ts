@@ -19,6 +19,7 @@ interface AccessClaims {
   aud: string[] | string;
   email?: string;
   exp: number;
+  iss?: string;
   [key: string]: unknown;
 }
 
@@ -47,8 +48,8 @@ function decodeJsonPart<T>(part: string): T {
 }
 
 /**
- * Verifies the `Cf-Access-Jwt-Assertion` header: signature, expiry, audience, and
- * that the email claim matches the one admin email this Worker trusts. Returns the
+ * Verifies the `Cf-Access-Jwt-Assertion` header: signature, expiry, issuer, audience,
+ * and that the email claim matches the one admin email this Worker trusts. Returns the
  * claims on success, or null on any failure — callers should treat null as "not
  * authorised" without distinguishing why.
  */
@@ -71,7 +72,8 @@ export async function verifyAccessJwt(
   }
   if (header.alg !== 'RS256') return null;
 
-  if (claims.exp * 1000 < Date.now()) return null;
+  if (typeof claims.exp !== 'number' || claims.exp * 1000 < Date.now()) return null;
+  if (claims.iss !== `https://${env.ACCESS_TEAM_DOMAIN}`) return null;
   const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (!aud.includes(env.ACCESS_AUD)) return null;
   if (!claims.email || claims.email.toLowerCase() !== env.ADMIN_EMAIL.toLowerCase()) return null;
