@@ -89,9 +89,9 @@ const keyPair = await crypto.subtle.generateKey(
 );
 const publicJwk = await crypto.subtle.exportKey('jwk', keyPair.publicKey);
 
-async function signAccessJwt({ email, aud, exp }) {
+async function signAccessJwt({ email, aud, exp, iss = `https://${TEAM_DOMAIN}` }) {
   const header = base64Url(Buffer.from(JSON.stringify({ alg: 'RS256', kid: KID })));
-  const payload = base64Url(Buffer.from(JSON.stringify({ email, aud: [aud], exp })));
+  const payload = base64Url(Buffer.from(JSON.stringify({ email, aud: [aud], exp, iss })));
   const signingInput = `${header}.${payload}`;
   const signature = await crypto.subtle.sign(
     'RSASSA-PKCS1-v1_5',
@@ -282,6 +282,16 @@ const adminWrongEmail = await worker.fetch(
   env
 );
 assert(adminWrongEmail.status === 401, `Expected 401 for a JWT with the wrong email, got ${adminWrongEmail.status}`);
+
+// Admin API: wrong issuer and missing expiry rejected, even though both are validly signed
+for (const [label, overrides] of [['wrong issuer', { iss: 'https://evil.example' }], ['no exp', { exp: undefined }]]) {
+  const badJwt = await signAccessJwt({ email: ADMIN_EMAIL, aud: ACCESS_AUD, exp: Math.floor(Date.now() / 1000) + 300, ...overrides });
+  const res = await worker.fetch(
+    new Request(`${BASE}/admin/api/comments`, { headers: { 'cf-access-jwt-assertion': badJwt } }),
+    env
+  );
+  assert(res.status === 401, `Expected 401 for a JWT with ${label}, got ${res.status}`);
+}
 
 // Admin API: valid JWT lists the pending comments
 const adminJwt = await signAccessJwt({ email: ADMIN_EMAIL, aud: ACCESS_AUD, exp: Math.floor(Date.now() / 1000) + 300 });
