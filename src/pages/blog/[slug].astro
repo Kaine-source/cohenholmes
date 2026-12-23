@@ -21,7 +21,7 @@ const postHref = (p: CollectionEntry<'blog'>) => `/blog/${p.data.slug ?? p.id}/`
   description={post.data.description}
   canonicalPath={`/blog/${slug}`}
 >
-  <meta slot="head" http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://static.cloudflareinsights.com https://giscus.app; frame-src https://giscus.app; connect-src 'self' https://cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; base-uri 'self'; form-action 'self'; object-src 'none'">
+  <meta slot="head" http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://static.cloudflareinsights.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; base-uri 'self'; form-action 'self'; object-src 'none'">
 
   <article>
     <span class="post-date">{post.data.pubDate.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })} &middot; Blog by {post.data.author}</span>
@@ -32,23 +32,27 @@ const postHref = (p: CollectionEntry<'blog'>) => `/blog/${p.data.slug ?? p.id}/`
     </div>
   </article>
 
-  <section class="comments" aria-label="Comments">
-    <script src="https://giscus.app/client.js"
-      data-repo="Kaine-source/cohenholmes"
-      data-repo-id="R_kgDOULQUuw"
-      data-category="Blog Comments"
-      data-category-id="DIC_kwDOULQUu84DGGwv"
-      data-mapping="pathname"
-      data-strict="0"
-      data-reactions-enabled="1"
-      data-emit-metadata="0"
-      data-input-position="bottom"
-      data-theme="preferred_color_scheme"
-      data-lang="en"
-      crossorigin="anonymous"
-      is:inline
-      async></script>
+  <section id="comments" class="comments" aria-labelledby="comments-title">
+    <h2 id="comments-title">Comments</h2>
+    <p class="comment-list-status" aria-live="polite">Loading comments…</p>
+    <ul class="comment-list"></ul>
+
+    <form class="comment-form" novalidate>
+      <label for="comment-name">Name <span class="hint">(optional)</span></label>
+      <input id="comment-name" name="name" type="text" maxlength="60" autocomplete="name">
+
+      <label for="comment-message">Message</label>
+      <textarea id="comment-message" name="message" rows="5" maxlength="1500" required aria-describedby="comment-count"></textarea>
+      <span id="comment-count" class="comment-count hint">0 / 1500 characters</span>
+
+      <div class="comment-turnstile"></div>
+      <button type="submit">Submit</button>
+      <p class="comment-status" role="status" aria-live="polite"></p>
+    </form>
+    <noscript><p>Comments need JavaScript.</p></noscript>
   </section>
+
+  <script is:inline src="/js/comments.js" defer></script>
 
   <nav class="post-nav" aria-label="More writing">
     <a class="back" href="/blog">← Back to all writing</a>
@@ -129,7 +133,54 @@ const postHref = (p: CollectionEntry<'blog'>) => `/blog/${p.data.slug ?? p.id}/`
     margin-top:48px;
     padding-top:24px;
     border-top:1px solid #E3DFD3;
+    color-scheme:light;
   }
+  .comments h2{ margin-top:0; }
+  .comments .hint, .comment-list-status{ font-size:13px; color:#6B6975; }
+  .comment-list-status:empty{ display:none; }
+  .comment-list{ list-style:none; }
+  .comment-list :global(li){
+    padding:14px 18px;
+    margin-bottom:12px;
+    background:#FCFAF6;
+    border:1px solid #E3DFD3;
+    border-radius:10px;
+    overflow-wrap:anywhere;
+  }
+  .comment-list :global(.comment-meta){ font-size:13px; color:#4A4A5A; margin-bottom:4px; }
+  .comment-list :global(.comment-body){ white-space:pre-wrap; margin:0; font-size:15px; color:#26263A; }
+  .comment-form{ display:flex; flex-direction:column; gap:6px; margin-top:24px; }
+  .comment-form label{ font-size:14px; font-weight:500; margin-top:8px; }
+  .comment-form input, .comment-form textarea{
+    width:100%;
+    /* 16px stops iOS zooming the page on focus */
+    font:16px/1.5 var(--font-body);
+    color:var(--navy);
+    background:#FCFAF6;
+    border:1px solid #8C8A95;
+    border-radius:8px;
+    padding:10px 12px;
+  }
+  .comment-form textarea{ resize:vertical; }
+  .comment-turnstile{ min-height:65px; margin-top:8px; max-width:400px; }
+  .comment-form button{
+    align-self:flex-start;
+    font:500 15px var(--font-body);
+    color:var(--cream);
+    background:var(--navy);
+    border:0;
+    border-radius:8px;
+    padding:11px 24px;
+    margin-top:8px;
+    cursor:pointer;
+  }
+  .comment-form button:disabled{ opacity:0.6; cursor:wait; }
+  .comment-form :is(input, textarea, button):focus-visible{
+    outline:2px solid var(--accent-text);
+    outline-offset:2px;
+  }
+  .comment-status{ font-size:14px; margin:4px 0 0; }
+  .comment-status.is-error{ color:#9B1C1C; }
 
   .post-nav{
     max-width:68ch;
