@@ -40,8 +40,7 @@ No Airtable, no Outlook. Tracking and review live in GitHub.
 - Native blog at `/blog` (content collection, `src/content/blog/`) replaces the Medium-synced
   `/writing` — the Medium dependency (`functions/api/medium-feed.js`) is removed entirely.
   `/writing` is now a redirect page to `/blog` (a static meta-refresh, since the site has no
-  SSR adapter — not a true HTTP 3xx, so `ops/monitor.json` checks it as a route, not a
-  redirect). Three posts shipped as native launch content: "I rebuilt my website with AI
+  SSR adapter — not a true HTTP 3xx). Three posts shipped as native launch content: "I rebuilt my website with AI
   agents..." and "Conditional Access policies: what exactly are they..." (both migrated
   from their `blog/*.md` repo drafts with frontmatter added and diagrams copied into
   `public/blog/diagrams/`), plus "Building a Homelab SOC on a Raspberry Pi..." (supplied
@@ -83,14 +82,9 @@ No Airtable, no Outlook. Tracking and review live in GitHub.
   preview + URL comment), `validate.yml` (route / CSP / privacy / scoring checks).
 - Actions pinned to commit SHAs; Dependabot watching them.
 - Repo is public; branch protection as above.
-- `uptime.yml` — synthetic monitor (cron; GitHub throttles it to every few hours
-  on a quiet repo): route health, `www` redirect, DNS drift against
-  [`ops/monitor.json`](../ops/monitor.json); opens/closes a `monitoring` issue on
-  failure/recovery. `transient` routes (reserved for checks with a third-party dependency —
-  none currently configured, now that the Medium-feed proxy is gone) retry harder and a
-  persistent bad status is a warning, not a page. `workflow_dispatch` has a
-  `force_fail` input to exercise the alert path.
-- [`docs/dns-expected.md`](dns-expected.md) — the DNS the monitor enforces.
+- Live-site monitoring runs on the homelab Pi. The scheduled GitHub Actions
+  monitor (`uptime.yml`, `scripts/monitor.mjs`, `ops/monitor.json`) is retired.
+- [`docs/dns-expected.md`](dns-expected.md) — the DNS the domain is expected to have.
 - Runbook (recovery playbooks, account/secret inventory) is kept in the private
   ops notes, out of this public repo. A personal recovery email that was briefly
   committed there was scrubbed from all of `main`'s history (`git filter-repo`).
@@ -102,7 +96,7 @@ No Airtable, no Outlook. Tracking and review live in GitHub.
 | Item | Status | Notes |
 |---|---|---|
 | Ops — analytics decision (D) | **Done** | Kaine chose Option A. The Pages-level "automatic" toggle was the thing sitting at 0 data — it doesn't reliably inject for this setup. Switched that site to **manual JS Snippet installation** in the standalone Web Analytics product, which supplied the actual `data-cf-beacon` token; Claude added that snippet to `BaseLayout.astro`, placed after the per-page CSP head slot so it's already covered by ca-builder/ai-governance-check/mail-auth's own `connect-src 'none'` by the time it parses — confirmed with a Playwright check against `astro preview` (loads clean on `/`, refused with reason `csp` on all three tool pages before any network attempt). Reports on `/`, `/blog` and post pages only. Added the footer disclosure note; the tool pages' existing "never connects" copy already scoped itself correctly and needed no change. |
-| Ops — Search Console + Bing (E) | Kaine to do | GSC: any Google account (a personal Gmail is fine — no @cohenholmes.co.uk needed), add a **Domain** property for `cohenholmes.co.uk`, send Claude the `google-site-verification` TXT string → Claude adds it to Cloudflare DNS + `ops/monitor.json`, then verify + submit `sitemap.xml`. Bing: "import from Google Search Console" after GSC verifies. |
+| Ops — Search Console + Bing (E) | Kaine to do | GSC: any Google account (a personal Gmail is fine — no @cohenholmes.co.uk needed), add a **Domain** property for `cohenholmes.co.uk`, send Claude the `google-site-verification` TXT string → Claude adds it to Cloudflare DNS, then verify + submit `sitemap.xml`. Bing: "import from Google Search Console" after GSC verifies. |
 | Ops — GitHub security (F) | **Done** | Claude enabled secret scanning, push protection and Dependabot alerts via the API (all were off). Not touched: Dependabot *security updates* (opens PRs — Kaine's call) and `secret_scanning_validity_checks` (toggle didn't take; retry later). |
 | Runbook TODOs | Kaine to do | Fill `C:\Projects\cohenholmes-notes\runbook.md`: registrar + renewal + auto-renew (the important one), recovery-code locations, 2FA method per account, which Google account owns the GSC property. |
 | Tooling — mail-auth retirement | **Done** | Retired, not deleted: `archive/mail-auth-tool` branch cut from the last commit that had it live, pushed to origin, before anything was removed — restorable with a single `git merge` or cherry-pick, nothing lost from history. Removed from `main`'s working branch: the route (`src/pages/mail-auth.astro`), the nav link, the homepage tile, `tests/validate-site.mjs`'s check, `public/sitemap.xml`, and `ops/monitor.json`'s route check (the `dns` block in that same file monitors the real domain's own SPF/DMARC/DKIM records, unrelated to this tool — left untouched). Verified: build drops to 9 pages, `tests/validate-site.mjs` passes, `/mail-auth` 404s, nav/homepage show no trace, via a Playwright pass against `astro preview`. One stale reference left deliberately: `blog/built-with-ai-agents.md` describes "three interactive tools" including mail-auth — that's an accurate record of what existed when it was written, so it wasn't edited; flagged to Kaine to decide whether it needs an editorial note. |
