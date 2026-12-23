@@ -49,6 +49,7 @@ const postHref = (p: CollectionEntry<'blog'>) => `/blog/${p.data.slug ?? p.id}/`
       <button type="submit">Submit</button>
       <p class="comment-status" role="status" aria-live="polite"></p>
     </form>
+    <p class="comment-privacy hint">We store your name (if given) and your message. To prevent spam, we also store a scrambled version of your IP address, deleted after 30 days. Comments appear after approval.</p>
     <noscript><p>Comments need JavaScript.</p></noscript>
   </section>
 
@@ -181,6 +182,7 @@ const postHref = (p: CollectionEntry<'blog'>) => `/blog/${p.data.slug ?? p.id}/`
   }
   .comment-status{ font-size:14px; margin:4px 0 0; }
   .comment-status.is-error{ color:#9B1C1C; }
+  .comment-privacy{ margin:12px 0 0; }
 
   .post-nav{
     max-width:68ch;
