@@ -1,0 +1,34 @@
+name = "cohenholmes-comments"
+main = "src/index.ts"
+compatibility_date = "2026-12-22"
+workers_dev = false
+
+routes = [
+  { pattern = "cohenholmes.co.uk/api/comments*", zone_name = "cohenholmes.co.uk" },
+  { pattern = "cohenholmes.co.uk/admin*", zone_name = "cohenholmes.co.uk" }
+]
+
+[triggers]
+# Daily retention cleanup (clears ip_hash after 30 days, deletes rejected
+# comments older than 30 days) — see db.ts's runRetentionCleanup.
+crons = ["0 3 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cohenholmes-comments"
+database_id = "REPLACE_ME" # from `wrangler d1 create cohenholmes-comments`
+
+[vars]
+ALLOWED_ORIGIN = "https://cohenholmes.co.uk"
+ADMIN_EMAIL = "kaine.cohen@cohenholmes.co.uk"
+# Your Zero Trust team domain, e.g. "yourteam.cloudflareaccess.com" — found under
+# Zero Trust → Settings → Custom Pages (or the team domain you chose at setup).
+ACCESS_TEAM_DOMAIN = "REPLACE_ME"
+# The Audience (AUD) tag of the Access application protecting /admin — shown on
+# the application's overview page after you create it.
+ACCESS_AUD = "REPLACE_ME"
+
+# Secrets (never put these here) — set once with `wrangler secret put <NAME>`:
+#   TURNSTILE_SECRET_KEY  — from the Turnstile widget you create for this site
+#   IP_HASH_SECRET        — any long random string, e.g. `openssl rand -hex 32`
+#   PI_BEARER_TOKEN       — any long random string; shared with the Pi dashboard
