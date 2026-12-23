@@ -1,14 +1,12 @@
 # Expected DNS — cohenholmes.co.uk
 
-The machine-checked values live in [`ops/monitor.json`](../ops/monitor.json); the
-`Monitor site` workflow resolves them every 15 minutes over DNS-over-HTTPS and
-opens an issue if anything drifts. This page is the human-readable copy plus the
-context the JSON can't hold.
+The machine-checked values live in [`ops/monitor.json`](../ops/monitor.json), read
+by `scripts/monitor.mjs`. Live monitoring runs on the homelab Pi, not in GitHub
+Actions. This page is the human-readable copy plus the context the JSON can't hold.
 
 **When you deliberately change a record, edit `ops/monitor.json` in the same pull
-request** — otherwise the monitor will page you for a change you made on purpose.
-The obvious upcoming one: moving DMARC from `p=none` to `p=quarantine` after the
-16 Sept review.
+request** so the two stay in step. The obvious upcoming one: moving DMARC from
+`p=none` to `p=quarantine` after the 16 Sept review.
 
 ## Nameservers / DNS host
 
