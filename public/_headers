@@ -4,3 +4,8 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
+
+
+# Keep the production pages.dev mirror out of search indexes.
+https://cohenholmes-site.pages.dev/*
+  X-Robots-Tag: noindex
