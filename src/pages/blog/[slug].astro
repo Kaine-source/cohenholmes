@@ -49,7 +49,7 @@ const postHref = (p: CollectionEntry<'blog'>) => `/blog/${p.data.slug ?? p.id}/`
       <button type="submit">Submit</button>
       <p class="comment-status" role="status" aria-live="polite"></p>
     </form>
-    <p class="comment-privacy hint">We store your name (if given), your message, and a scrambled version of your IP address, deleted after 30 days, to prevent spam. Comments appear after approval.</p>
+    <p class="comment-privacy hint">We store your name (if given) and your message. To prevent spam, we also store a scrambled version of your IP address, deleted after 30 days. Comments appear after approval.</p>
     <noscript><p>Comments need JavaScript.</p></noscript>
   </section>
 
