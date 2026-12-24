@@ -3,7 +3,7 @@ title: "What 2026 taught me, and the plan for 2027"
 description: "Three things 2026 actually taught me about building with AI, and the structured 12-week sprint I'm running in 2027 to turn identity and security experience into applied AI practice."
 pubDate: 2026-12-24
 tags: ["ai", "career", "governance"]
-draft: true
+draft: false
 ---
 
 I usually write these posts about a specific question. This one's just about the year —
