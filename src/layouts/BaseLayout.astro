@@ -218,20 +218,23 @@ const navLinks = [
   footer.site .note{ color:#8C8AA0; }
 
   /* Festive season only (public/js/festive.js) — no-op the rest of the year
-     since nothing with these classes exists in the DOM outside that window. */
-  .festive-flake{
+     since nothing with these classes exists in the DOM outside that window.
+     :global() is required: these elements are created at runtime via
+     document.createElement, so they never carry Astro's scoping attribute
+     and a normal scoped selector here would silently never match them. */
+  :global(.festive-flake){
     margin-left:4px;
     font-size:0.75em;
     opacity:0.85;
   }
-  .festive-snow{
+  :global(.festive-snow){
     position:fixed;
     inset:0;
     overflow:hidden;
     pointer-events:none;
     z-index:5;
   }
-  .festive-snow .snowflake{
+  :global(.festive-snow .snowflake){
     position:absolute;
     top:-10%;
     color:#CBD5E6;
