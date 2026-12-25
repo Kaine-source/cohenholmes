@@ -105,15 +105,23 @@ const MCP_URL = 'https://cohenholmes-blog-mcp.kaine-cohen.workers.dev/mcp';
 
     <div class="connect-card">
       <h3>ChatGPT</h3>
-      <p>Needs a paid ChatGPT plan with Developer Mode enabled &mdash; OpenAI's own <a href="https://developers.openai.com/api/docs/guides/custom-mcp-server" target="_blank" rel="noopener">connector docs</a>
-      list exactly which plans currently qualify and the precise menu path, since both shift from
-      time to time. As of writing:</p>
+      <p>
+        Direct custom MCP connections are available on ChatGPT web for eligible Business and
+        Enterprise/Edu accounts, subject to workspace permissions. A paid personal plan on
+        its own doesn't give you access to this setup.
+      </p>
       <ol>
-        <li>Settings &rarr; Apps &amp; Connectors &rarr; Advanced &rarr; enable <strong>Developer Mode</strong></li>
-        <li>Apps &amp; Connectors &rarr; <strong>Create</strong></li>
-        <li>Paste the URL below, authentication: <strong>None</strong></li>
-        <li>Start a <em>new</em> chat &mdash; existing ones won't pick it up</li>
+        <li>On ChatGPT web, open <strong>Plugins</strong>.</li>
+        <li>Select the plus button, then <strong>Add custom MCP server</strong>.</li>
+        <li>Enter the HTTPS URL below and select <strong>None</strong> for authentication.</li>
+        <li>Review the risk notice, create the plugin, and check that it lists the three read-only tools above.</li>
+        <li>Install it, start a new conversation, and type <code>@</code> to select the plugin.</li>
       </ol>
+      <p class="fine-print">
+        The current Plugins flow doesn't require Developer Mode. If you don't see the option,
+        check <a href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt" target="_blank" rel="noopener">OpenAI's current setup guide</a>
+        for plan and workspace requirements.
+      </p>
     </div>
 
     <div class="url-box">
