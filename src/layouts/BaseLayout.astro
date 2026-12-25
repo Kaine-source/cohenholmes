@@ -59,6 +59,7 @@ const navLinks = [
      connect-src 'none' (and non-matching script-src hash) by the time it parses —
      it only actually reports on pages with no such restriction (/, /blog, /404). -->
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "57522c0a2872438ba08f89975b97a4e4"}'></script>
+<script defer src="/js/festive.js"></script>
 <style>
   /* Self-hosted — replaces the Google Fonts request these three families used
      to load. Cormorant Garamond and DM Sans ship as variable fonts, so one
@@ -215,6 +216,35 @@ const navLinks = [
     gap:8px;
   }
   footer.site .note{ color:#8C8AA0; }
+
+  /* Festive season only (public/js/festive.js) — no-op the rest of the year
+     since nothing with these classes exists in the DOM outside that window.
+     :global() is required: these elements are created at runtime via
+     document.createElement, so they never carry Astro's scoping attribute
+     and a normal scoped selector here would silently never match them. */
+  :global(.festive-flake){
+    margin-left:4px;
+    font-size:0.75em;
+    opacity:0.85;
+  }
+  :global(.festive-snow){
+    position:fixed;
+    inset:0;
+    overflow:hidden;
+    pointer-events:none;
+    z-index:5;
+  }
+  :global(.festive-snow .snowflake){
+    position:absolute;
+    top:-10%;
+    color:#CBD5E6;
+    animation:festive-fall linear infinite;
+    will-change:transform;
+  }
+  @keyframes festive-fall{
+    from{ transform:translateY(0) translateX(0); }
+    to{ transform:translateY(110vh) translateX(20px); }
+  }
 </style>
 </head>
 <body>
