@@ -125,6 +125,12 @@ const navLinks = [
        brand link) since 3:1 covers it. */
     --accent-on-dark:#D97A42;
     --cream:#F7F4EF;
+    /* The header/footer are dark year-round and never switch (see the dark
+       media query below), so text on them needs a token that doesn't switch
+       either — --cream itself becomes dark navy in dark mode, since it's the
+       page-background token, which would make header text using it collide
+       with the header's own background. */
+    --chrome-text:#F7F4EF;
     /* Shared page-body tokens — every page's own <style> block should use
        these rather than hardcoding hex, so dark mode (below) only needs to
        be taught once, here, not in every file that uses them. */
@@ -189,7 +195,7 @@ const navLinks = [
 
   header.site{
     background:var(--navy-deep);
-    color:var(--cream);
+    color:var(--chrome-text);
   }
   .pagehead{
     display:flex;
@@ -204,7 +210,7 @@ const navLinks = [
     font-size:20px;
     font-weight:600;
     letter-spacing:0.01em;
-    color:var(--cream);
+    color:var(--chrome-text);
     text-decoration:none;
   }
   .pagehead .brand:hover{ color:var(--accent); }
@@ -217,7 +223,7 @@ const navLinks = [
     text-decoration:none;
   }
   .subnav a:hover{ color:var(--accent-on-dark); }
-  .subnav a[aria-current="page"]{ color:var(--cream); }
+  .subnav a[aria-current="page"]{ color:var(--chrome-text); }
 
   main{ flex:1; padding-bottom:80px; }
 
