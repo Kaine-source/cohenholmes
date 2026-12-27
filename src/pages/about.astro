@@ -107,7 +107,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     max-width:70ch;
     margin-top:18px;
     font-size:clamp(1.02rem, 1.6vw, 1.18rem);
-    color:#4A4A5A;
+    color:var(--muted);
   }
 
   .block{ margin-top:56px; }
@@ -120,8 +120,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-top:22px;
   }
   .card{
-    background:#FCFAF6;
-    border:1px solid #E3DFD3;
+    background:var(--card);
+    border:1px solid var(--border);
     border-radius:16px;
     padding:22px 20px;
     box-shadow:0 8px 18px rgba(15,30,51,0.06);
@@ -139,7 +139,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     text-transform:uppercase;
     margin-bottom:10px;
   }
-  .card p{ margin:0; color:#4A4A5A; font-size:0.95rem; }
+  .card p{ margin:0; color:var(--muted); font-size:0.95rem; }
   .card .more{
     display:inline-block;
     margin-top:10px;
@@ -162,12 +162,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     border-radius:100px;
     font-size:0.95rem;
     font-weight:500;
-    border:1px solid #E3DFD3;
+    border:1px solid var(--border);
     background:var(--cream);
     color:var(--navy);
     transition:transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
   }
-  .button:hover{ transform:translateY(-1px); border-color:var(--accent); background:#F1E2D6; }
+  .button:hover{ transform:translateY(-1px); border-color:var(--accent); background:var(--hover-bg); }
   .button.primary{
     background:var(--navy);
     color:var(--cream);
