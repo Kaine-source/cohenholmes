@@ -156,7 +156,7 @@ checkToolPage('ca-builder', '/ca-builder', { banInnerHTML: false });
 const aiPage = checkToolPage('ai-governance-check', '/ai-governance-check');
 
 const questionCount = (aiPage.match(/\n\s*domain:'/g) || []).length;
-assert(questionCount === 12, `Expected 12 questions, found ${questionCount}`);
+assert(questionCount === 15, `Expected 15 questions, found ${questionCount}`);
 
 const domains = [...new Set([...aiPage.matchAll(/domain:'([^']+)'/g)].map(match => match[1]))].sort();
 assert(
@@ -169,9 +169,9 @@ const levelMatches = [...aiPage.matchAll(/\{max:(\d+),label:'([^']+)'/g)]
 assert(levelMatches.length === 5, `Expected 5 maturity levels, found ${levelMatches.length}`);
 
 const boundaries = [
-  [0, 'Foundation'], [6, 'Foundation'], [7, 'Developing'], [12, 'Developing'],
-  [13, 'Controlled'], [18, 'Controlled'], [19, 'Operational'], [22, 'Operational'],
-  [23, 'Adaptive'], [24, 'Adaptive']
+  [0, 'Foundation'], [8, 'Foundation'], [9, 'Developing'], [16, 'Developing'],
+  [17, 'Controlled'], [23, 'Controlled'], [24, 'Operational'], [27, 'Operational'],
+  [28, 'Adaptive'], [30, 'Adaptive']
 ];
 for (const [score, expected] of boundaries) {
   const actual = levelMatches.find(level => score <= level.max)?.label;

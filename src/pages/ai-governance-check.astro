@@ -6,16 +6,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="A practical, private AI governance readiness check covering data, identity, governance, agents and human oversight."
   canonicalPath="/ai-governance-check"
   ogTitle="AI Governance Readiness Check — CohenHolmes"
-  ogDescription="Twelve practical questions. A private, browser-only result. No data submitted or stored."
+  ogDescription="Fifteen practical questions. A private, browser-only result. No data submitted or stored."
   wide
   lightOnly
 >
-  <meta slot="head" http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'sha256-naviAezIF4Osad1nbqNHtF+P62pwrAfkvYJBkYzoaH8='; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta slot="head" http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'sha256-2YH7WmUVAguXRfA4HlwiKQcoOkS0rZSEvf9czam1SSs='; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 
     <section aria-labelledby="page-title">
-      <p class="eyebrow">Practical assessment · 5 minutes</p>
+      <p class="eyebrow">Practical assessment · 6 minutes</p>
       <h1 id="page-title">How ready are you to govern <em>AI?</em></h1>
-      <p class="lede">Twelve questions across data, identity, governance, agents and human oversight. The result is a starting point for a better conversation, not a compliance certificate.</p>
+      <p class="lede">Fifteen questions across data, identity, governance, agents and human oversight. The result is a starting point for a better conversation, not a compliance certificate.</p>
       <p class="lede">You get a score, a breakdown by area, and three next actions to take away and act on. For anything that matters, check it against a real framework — NIST AI RMF, ISO/IEC 42001, the EU AI Act — and get proper advice. This doesn't replace that.</p>
       <div class="privacy">
         <span aria-hidden="true">✓</span>
@@ -30,9 +30,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <noscript><p class="noscript">This assessment needs JavaScript to calculate the result locally in your browser. No answers are sent to a server.</p></noscript>
       <div class="assessment-head">
         <h2>Readiness questions</h2>
-        <span id="progress-copy" class="progress-copy">0 of 12 answered</span>
+        <span id="progress-copy" class="progress-copy">0 of 15 answered</span>
       </div>
-      <div class="progress-track" role="progressbar" aria-label="Assessment completion" aria-valuemin="0" aria-valuemax="12" aria-valuenow="0">
+      <div class="progress-track" role="progressbar" aria-label="Assessment completion" aria-valuemin="0" aria-valuemax="15" aria-valuenow="0">
         <div id="progress-value" class="progress-value"></div>
       </div>
 
@@ -41,7 +41,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
       <div class="card-nav">
         <button id="card-back" class="button" type="button" disabled>&larr; Back</button>
-        <span id="card-position" class="card-position">Question 1 of 12</span>
+        <span id="card-position" class="card-position">Question 1 of 15</span>
         <button id="card-next" class="button" type="button">Next &rarr;</button>
       </div>
 
@@ -55,7 +55,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <section id="results" class="results" aria-labelledby="result-title" aria-live="polite">
       <div class="result-card">
         <div class="result-grid">
-          <div class="score"><strong id="score-value">0</strong><span> / 24</span></div>
+          <div class="score"><strong id="score-value">0</strong><span> / 30</span></div>
           <div>
             <div id="level-label" class="level">Foundation</div>
             <h2 id="result-title">Your current position</h2>
@@ -102,6 +102,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       action:'Require source visibility and evidence capture for material AI-assisted decisions.'
     },
     {
+      domain:'Data',
+      question:'Do you know whether staff are using personal or unapproved AI tools with organisational information?',
+      why:'Data leaves your control the moment someone pastes it into a personal AI account you can\u2019t see or audit.',
+      action:'Identify your most common unapproved AI use case and offer a sanctioned alternative for it.'
+    },
+    {
       domain:'Identity',
       question:'Do AI services use named identities with least-privilege access rather than shared credentials?',
       why:'Every agent and integration needs an accountable identity and a deliberately limited reach.',
@@ -132,6 +138,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       action:'Introduce lifecycle review triggers for material model, data, permission and purpose changes.'
     },
     {
+      domain:'Governance',
+      question:'Do you know which AI capabilities are already active inside your existing Microsoft 365, SaaS and supplier tools, not just the ones you deliberately adopted?',
+      why:'Vendors are switching on AI features inside tools you already trust, often without a separate rollout decision from you.',
+      action:'Audit existing SaaS and supplier contracts for AI features enabled by default, and add them to your inventory.'
+    },
+    {
       domain:'Agents',
       question:'Are agent actions constrained by explicit tools, scopes and approval rules?',
       why:'An agent should not inherit broader capability than the task requires.',
@@ -154,15 +166,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       question:'Can staff report harmful, inaccurate or unexpected AI behaviour through a known process?',
       why:'A visible feedback and incident route turns individual concern into organisational learning.',
       action:'Publish an AI incident route with owners, response targets and feedback to reporters.'
+    },
+    {
+      domain:'Human oversight',
+      question:'Is there a defined path for escalating a confirmed AI-related data exposure or harmful output, separate from everyday feedback?',
+      why:'Routine feedback channels aren\u2019t built for the speed and accountability a real data exposure or harmful-output incident needs.',
+      action:'Define escalation owners, response timeframes and notification duties for a confirmed AI incident.'
     }
   ];
 
   const levels = [
-    {max:6,label:'Foundation',title:'Start with visibility and ownership',description:'AI activity is likely moving faster than the controls around it. Establish what exists, who owns it and which data or actions create the greatest exposure.'},
-    {max:12,label:'Developing',title:'Turn good intentions into a repeatable baseline',description:'Some useful controls exist, but coverage or accountability is uneven. Focus on a minimum standard that every AI use case must meet.'},
-    {max:18,label:'Controlled',title:'Connect governance across the lifecycle',description:'Your foundations are credible. The next step is making reviews, evidence and change triggers consistent from discovery through retirement.'},
-    {max:22,label:'Operational',title:'Measure whether the controls work',description:'Governance is operating across most areas. Prioritise assurance, evaluation quality and evidence that controls behave as intended in practice.'},
-    {max:24,label:'Adaptive',title:'Use evidence to improve continuously',description:'Your answers indicate a mature operating position. Keep testing assumptions, learning from incidents and adapting controls as models and use cases change.'}
+    {max:8,label:'Foundation',title:'Start with visibility and ownership',description:'AI activity is likely moving faster than the controls around it. Establish what exists, who owns it and which data or actions create the greatest exposure.'},
+    {max:16,label:'Developing',title:'Turn good intentions into a repeatable baseline',description:'Some useful controls exist, but coverage or accountability is uneven. Focus on a minimum standard that every AI use case must meet.'},
+    {max:23,label:'Controlled',title:'Connect governance across the lifecycle',description:'Your foundations are credible. The next step is making reviews, evidence and change triggers consistent from discovery through retirement.'},
+    {max:27,label:'Operational',title:'Measure whether the controls work',description:'Governance is operating across most areas. Prioritise assurance, evaluation quality and evidence that controls behave as intended in practice.'},
+    {max:30,label:'Adaptive',title:'Use evidence to improve continuously',description:'Your answers indicate a mature operating position. Keep testing assumptions, learning from incidents and adapting controls as models and use cases change.'}
   ];
 
   const form = document.getElementById('assessment');
