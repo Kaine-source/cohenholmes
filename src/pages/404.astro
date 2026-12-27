@@ -26,13 +26,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     padding:40px 0 80px;
   }
   h1 em{ font-style:italic; font-weight:500; color:var(--accent); }
-  p{ color:#4A4A5A; font-size:1rem; margin-bottom:24px; }
+  p{ color:var(--muted); font-size:1rem; margin-bottom:24px; }
   a.home{
     display:inline-flex;
     align-items:center;
     gap:8px;
     padding:11px 18px;
-    border:1px solid #E3DFD3;
+    border:1px solid var(--border);
     border-radius:100px;
     color:var(--navy);
     text-decoration:none;
@@ -40,5 +40,5 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-weight:500;
     transition:border-color 0.2s ease, background 0.2s ease;
   }
-  a.home:hover{ border-color:var(--accent); background:#F1E2D6; }
+  a.home:hover{ border-color:var(--accent); background:var(--hover-bg); }
 </style>

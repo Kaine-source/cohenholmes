@@ -70,7 +70,7 @@
     script.onload = () => {
       widgetId = window.turnstile.render(widget, {
         sitekey: SITE_KEY,
-        theme: 'light',
+        theme: 'auto',
         size: 'flexible',
         callback: (value) => { token = value; },
         'expired-callback': () => { token = ''; },
