@@ -143,6 +143,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </div>
             <p class="hint">Adds <code>excludeGroups: ["&lt;YOUR-BREAKGLASS-GROUP-ID&gt;"]</code> — replace with your real emergency access group. Every policy should exclude it.</p>
           </div>
+          <p class="hint">Conditional Access now has a separate assignment target for AI agents — <strong>Agents</strong>, not Users — covering agent identities, agent user accounts and agents acting on a human's behalf. A policy scoped to Users doesn't cover an agent's own user account, or the reverse. Not modelled in this form; see "How Conditional Access connects to the rest" below.</p>
         </fieldset>
 
         <fieldset>
@@ -548,6 +549,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <td>Entra Suite <span class="prod">(Global Secure Access)</span></td>
             <td>"Compliant network" signal — require the user to be connecting through GSA; also scope policy to GSA traffic profiles. (Modelled here in prose; the Graph shape is still settling.)</td>
             <td><code>conditions</code> — network signal</td>
+          </tr>
+          <tr>
+            <td>Entra Agent ID <span class="prod">(Microsoft Agent 365)</span></td>
+            <td>AI agents get their own assignment target, separate from Users: agent identities (app-only, no signed-in user), agent user accounts (agent has its own user-like account) and assistive agents acting on a human's behalf (preview). Each pattern needs its own policy — one targeting Users won't cover an agent's user account, and the reverse. New conditions include Agent risk (Preview, via ID Protection) and Agent execution environments (Preview). (Modelled here in prose; the patterns and their Graph shape are still landing.)</td>
+            <td>Assignments → <code>Agents</code> target — shape still settling</td>
           </tr>
           <tr>
             <td>PIM</td>
