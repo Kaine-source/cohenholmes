@@ -7,11 +7,6 @@ interface Props {
   ogTitle?: string;
   ogDescription?: string;
   wide?: boolean;
-  // CA Builder and AI Governance Check have dozens of hardcoded, semantically
-  // meaningful status colours (risk levels, badges) not yet audited for dark
-  // mode — locked to light until that's done as its own pass, rather than
-  // showing a dark header wrapped around an unconverted light page body.
-  lightOnly?: boolean;
 }
 
 const {
@@ -22,7 +17,6 @@ const {
   ogTitle = title,
   ogDescription = description,
   wide = false,
-  lightOnly = false,
 } = Astro.props;
 
 const canonicalUrl = new URL(canonicalPath, 'https://cohenholmes.co.uk').href;
@@ -37,7 +31,7 @@ const navLinks = [
 ---
 
 <!DOCTYPE html>
-<html lang="en" data-theme={lightOnly ? 'light' : undefined}>
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -151,11 +145,9 @@ const navLinks = [
   :root{ color-scheme:light dark; }
   /* The header/footer are already dark-themed year-round (navy-deep bg, cream
      text) and need no change here — only the cream page body needs a dark
-     variant. Guarded by :not([data-theme="light"]) so BaseLayout's lightOnly
-     prop can opt a specific page (CA Builder, AI Governance Check) out until
-     its own hardcoded status colours get a proper dark-mode pass. */
+     variant. */
   @media (prefers-color-scheme: dark){
-    :root:not([data-theme="light"]){
+    :root{
       --cream:#1A1A2E;
       --navy:#F3F1EA;
       --accent-text:#D97A42;

@@ -8,7 +8,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   ogTitle="Conditional Access Policy Builder — CohenHolmes"
   ogDescription="Plain-English input, live Microsoft Graph conditionalAccessPolicy JSON, the licence tier it needs, and how Conditional Access connects to the rest. A learning tool — nothing is submitted."
   wide
-  lightOnly
 >
   <meta slot="head" http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'sha256-6TkwoR0zMNA5Pz/NtgnkSCb9LPpfxO4H7JqGr/3YbMc='; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 
@@ -1028,12 +1027,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <style>
   :root{
-    --card:#FCFAF6;
-    --paper-dim:#EDE8DD;
-    --line:#E3DFD3;
-    --muted:#4A4A5A;
     --panel:var(--navy-deep);
     --font-mono:'DM Mono', monospace;
+    --badge-p2-fg:#8A5A00; --badge-p2-bg:#F3E2C0; --badge-p2-border:#E4C98A;
+    --badge-purview-fg:#2C5E4A; --badge-purview-bg:#D9EDE2; --badge-purview-border:#B4D8C6;
+    --badge-mdca-fg:#3A4A8A; --badge-mdca-bg:#DEE3F6; --badge-mdca-border:#BCC6EC;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --badge-p2-fg:#E8C98A; --badge-p2-bg:#4A3A12; --badge-p2-border:#6B5420;
+      --badge-purview-fg:#8FD6B8; --badge-purview-bg:#1A3A2E; --badge-purview-border:#2C5E4A;
+      --badge-mdca-fg:#AEBBFF; --badge-mdca-bg:#232B52; --badge-mdca-border:#3A4A8A;
+    }
   }
   *{box-sizing:border-box; margin:0; padding:0;}
   html{scroll-behavior:smooth;}
@@ -1060,8 +1065,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-family:var(--font-mono);
     font-size:12px;
     color:var(--muted);
-    background:var(--paper-dim);
-    border:1px solid var(--line);
+    background:var(--tag-bg);
+    border:1px solid var(--border);
     border-radius:8px;
     padding:10px 14px;
     max-width:64ch;
@@ -1070,8 +1075,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .disclaimer a{ color:var(--accent-text); }
 
   .preset-bar{
-    background:#F8F4EE;
-    border:1px solid var(--line);
+    background:var(--card);
+    border:1px solid var(--border);
     border-radius:12px;
     padding:16px 18px;
     margin-bottom:22px;
@@ -1097,7 +1102,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   @media (max-width:620px){ .preset-info{ grid-template-columns:1fr; } }
   .preset-info .box{
     background:var(--cream);
-    border:1px solid var(--line);
+    border:1px solid var(--border);
     border-radius:10px;
     padding:12px 14px;
   }
@@ -1134,8 +1139,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .ctx-help[open] summary{ margin-bottom:8px; }
   .ctx-help ol{ margin:0 0 8px 18px; line-height:1.7; }
   .ctx-help .eg{
-    background:var(--paper-dim);
-    border:1px solid var(--line);
+    background:var(--tag-bg);
+    border:1px solid var(--border);
     border-radius:8px;
     padding:8px 12px;
     font-size:12px;
@@ -1159,11 +1164,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   fieldset{
-    border:1px solid var(--line);
+    border:1px solid var(--border);
     border-radius:12px;
     padding:18px 20px 20px;
     margin-bottom:18px;
-    background:#F8F4EE;
+    background:var(--card);
   }
   legend{
     font-family:var(--font-mono);
@@ -1185,7 +1190,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .id-note{
     font-size:12px; color:var(--muted); line-height:1.6;
     margin:6px 0 2px; padding:8px 10px;
-    background:var(--paper-dim); border-left:2px solid var(--accent); border-radius:0 6px 6px 0;
+    background:var(--tag-bg); border-left:2px solid var(--accent); border-radius:0 6px 6px 0;
   }
   .id-note code{ font-family:var(--font-mono); font-size:11px; color:var(--navy); }
 
@@ -1195,7 +1200,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size:14px;
     color:var(--navy);
     background:var(--cream);
-    border:1px solid var(--line);
+    border:1px solid var(--border);
     border-radius:8px;
     padding:9px 11px;
   }
@@ -1230,9 +1235,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     vertical-align:middle;
     margin-left:6px;
   }
-  .tagbadge.p2{ color:#8A5A00; background:#F3E2C0; border:1px solid #E4C98A; }
-  .tagbadge.purview{ color:#2C5E4A; background:#D9EDE2; border:1px solid #B4D8C6; }
-  .tagbadge.mdca{ color:#3A4A8A; background:#DEE3F6; border:1px solid #BCC6EC; }
+  .tagbadge.p2{ color:var(--badge-p2-fg); background:var(--badge-p2-bg); border:1px solid var(--badge-p2-border); }
+  .tagbadge.purview{ color:var(--badge-purview-fg); background:var(--badge-purview-bg); border:1px solid var(--badge-purview-border); }
+  .tagbadge.mdca{ color:var(--badge-mdca-fg); background:var(--badge-mdca-bg); border:1px solid var(--badge-mdca-border); }
 
   .output{ position:sticky; top:24px; }
   .tabs{ display:flex; gap:6px; margin-bottom:0; }
@@ -1241,10 +1246,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size:12px;
     letter-spacing:0.04em;
     padding:9px 14px;
-    border:1px solid var(--line);
+    border:1px solid var(--border);
     border-bottom:none;
     border-radius:8px 8px 0 0;
-    background:var(--paper-dim);
+    background:var(--tag-bg);
     color:var(--muted);
     cursor:pointer;
   }
@@ -1321,7 +1326,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   /* ---- baseline model ---- */
   .model{
     margin-top:48px;
-    border-top:1px solid var(--line);
+    border-top:1px solid var(--border);
     padding-top:32px;
   }
   .model h2{
@@ -1332,8 +1337,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .model > p{ color:var(--muted); font-size:14px; max-width:72ch; margin-bottom:22px; }
   .model-policy{
-    background:#F8F4EE;
-    border:1px solid var(--line);
+    background:var(--card);
+    border:1px solid var(--border);
     border-radius:12px;
     padding:16px 18px;
     margin-bottom:12px;
@@ -1377,12 +1382,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size:12px;
     padding:7px 14px;
     border-radius:100px;
-    border:1px solid var(--line);
+    border:1px solid var(--border);
     background:var(--cream);
     color:var(--navy);
     cursor:pointer;
   }
-  .model-load:hover{ border-color:var(--accent-text); background:#F1E2D6; }
+  .model-load:hover{ border-color:var(--accent-text); background:var(--hover-bg); }
   .model-rules{
     margin-top:20px;
     font-size:13px;
@@ -1395,7 +1400,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   /* ---- CA in context ---- */
   .context{
     margin-top:48px;
-    border-top:1px solid var(--line);
+    border-top:1px solid var(--border);
     padding-top:32px;
   }
   .context h2{
@@ -1410,7 +1415,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     text-align:left;
     vertical-align:top;
     padding:12px 14px;
-    border-bottom:1px solid var(--line);
+    border-bottom:1px solid var(--border);
   }
   .context th{
     font-family:var(--font-mono);
@@ -1423,7 +1428,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .context code{
     font-family:var(--font-mono);
     font-size:12px;
-    background:var(--paper-dim);
+    background:var(--tag-bg);
     padding:1px 5px;
     border-radius:4px;
     overflow-wrap:anywhere;
@@ -1432,7 +1437,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   @media (max-width:720px){
     .context table, .context tbody, .context tr, .context td{ display:block; width:100%; }
     .context thead{ display:none; }
-    .context tr{ border:1px solid var(--line); border-radius:10px; margin-bottom:12px; padding:6px 4px; }
+    .context tr{ border:1px solid var(--border); border-radius:10px; margin-bottom:12px; padding:6px 4px; }
     .context td{ border:none; padding:6px 14px; }
     .context td:first-child{ font-size:15px; padding-top:12px; }
   }
@@ -1446,7 +1451,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     justify-content:space-between;
     flex-wrap:wrap;
     gap:8px;
-    border-top:1px solid var(--line);
+    border-top:1px solid var(--border);
     margin-top:40px;
   }
 </style>
