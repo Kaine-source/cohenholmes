@@ -8,9 +8,13 @@ slug: "gitops-tailscale-acl"
 draft: true
 ---
 
-A while back I [turned a £70 Raspberry Pi into a homelab SOC](/blog/homelab-soc-raspberry-pi) — MCP servers, a live dashboard, Microsoft Graph alerting, all stitched together over Tailscale. Since then it's grown a lot: it boots from an SSD, it's the exit node for my home network, and — the part that kept me up — it runs AI agents that have shell access to the box.
+**What does the below show us?**
 
-That last one changed how I think about the firewall.
+![Two boxes, "You" and "The Pi", connected by two lines: a solid arrow running from You to the Pi, and a dashed line running from the Pi back to You that ends in a blocked, no-entry symbol instead of an arrowhead.](/blog/diagrams/pi-reachability.png)
+
+A while back I [turned a £70 Raspberry Pi into a homelab SOC](/blog/homelab-soc-raspberry-pi) — MCP servers, a live dashboard, Microsoft Graph alerting, all stitched together over Tailscale. Since then it's grown a lot: it boots from an SSD, it's the exit node for my home network — and it's still running the thing that always made me uneasy, AI agents with shell access to the box.
+
+That unease is what changed how I think about the firewall.
 
 When an assistant can run commands on a machine, the scariest misconfiguration isn't a crashed container. It's the one you don't notice: a quietly re-opened port, a rule that now lets that box reach back into the rest of my network. And my access rules lived where every access rule seems to live — in a web console, edited by clicking, with no review, no history, and no test that any change still holds the line.
 
@@ -56,7 +60,7 @@ Here's the heart of the policy — the grants. (I've replaced my real logins wit
 ],
 ```
 
-There's a design decision hiding in there that matters more than it looks: **the Pi is never a `src` anywhere.** It is only ever a `dst`. In plain terms — the Pi can be *connected to*, but it can never *initiate* a connection across the tailnet. It can't reach my Mac. It can't reach my phone. It can serve the dashboard and answer SSH, and that's the end of its reach.
+There's a design decision hiding in there that matters more than it looks — and it's the answer to the image at the top: **the Pi is never a `src` anywhere.** It is only ever a `dst`. In plain terms — the Pi can be *connected to*, but it can never *initiate* a connection across the tailnet. It can't reach my Mac. It can't reach my phone. It can serve the dashboard and answer SSH, and that's the end of its reach.
 
 That's the whole blast-radius argument for a box running agents. If something on that Pi is ever compromised, the network itself refuses to let it pivot.
 
@@ -72,6 +76,12 @@ Grants describe what I *want*. The part I actually care about is making sure a *
     "accept": ["tag:homelab:80", "tag:homelab:8080", "tag:homelab:22"],
   },
 
+  // I can reach the home LAN through the Pi's subnet router.
+  {
+    "src": "personal@example.com",
+    "accept": ["192.168.0.5:443"],
+  },
+
   // Least privilege: my WORK identity can reach the Pi,
   // but must NOT be able to reach the home LAN.
   {
@@ -85,7 +95,7 @@ Grants describe what I *want*. The part I actually care about is making sure a *
   // this test fails and the pull request cannot merge.
   {
     "src": "tag:homelab",
-    "deny": ["personal@example.com:22", "192.168.0.5:443"],
+    "deny": ["work@example.com:22", "192.168.0.5:443"],
   },
 ],
 ```
@@ -114,7 +124,7 @@ jobs:
 
       - name: Test ACL (pull request)
         if: github.event_name == 'pull_request'
-        uses: tailscale/gitops-acl-action@5a4a17f…   # pinned SHA, not @v1
+        uses: tailscale/gitops-acl-action@5a4a17f5708e9bf96f4ee915a95e9f83c2eebe1a   # pinned SHA, not @v1
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
@@ -123,7 +133,7 @@ jobs:
 
       - name: Apply ACL (push to main)
         if: github.event_name == 'push'
-        uses: tailscale/gitops-acl-action@5a4a17f…
+        uses: tailscale/gitops-acl-action@5a4a17f5708e9bf96f4ee915a95e9f83c2eebe1a
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}

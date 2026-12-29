@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="svg5" width="1500" height="520" viewBox="0 0 1500 520" xmlns="http://www.w3.org/2000/svg"><style>text{font-family:Inter,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#14171C;}.display{font-family:Fraunces,Georgia,serif;}.mono{font-family:"IBM Plex Mono",Consolas,monospace;}.muted{fill:#6B6A63;}.card{fill:#F8F4EE;stroke:#D8D4C8;stroke-width:1.5;}.dim{fill:#E7E4DB;stroke:#D8D4C8;stroke-width:1.5;}.edge{stroke:#6B6A63;stroke-width:1.6;fill:none;}.flow{stroke:#14171C;stroke-width:1.8;fill:none;}.sig-box{fill:#F8F4EE;stroke:#3B5BFF;stroke-width:2.4;}.lbl{font-size:15px;font-weight:600;}.sublbl{font-size:13px;}.kicker{font-size:11px;font-weight:600;letter-spacing:1.5px;}.fig-title{font-size:30px;font-weight:600;}.fig-sub{font-size:16px;}</style>
+  <rect x="0" y="0" width="1500" height="520" fill="#F3F1EC"/>
+  <defs>
+    <marker id="ah5" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#14171C"/>
+    </marker>
+    <marker id="blocked5" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="9" markerHeight="9" orient="auto">
+      <circle cx="5" cy="5" r="4.3" fill="none" stroke="#3B5BFF" stroke-width="1.6"/>
+      <line x1="2.2" y1="7.8" x2="7.8" y2="2.2" stroke="#3B5BFF" stroke-width="1.6"/>
+    </marker>
+  </defs>
+
+  <text class="display fig-title" x="45" y="50">Access between you and the Pi</text>
+
+  <!-- left: you -->
+  <rect class="card" x="90" y="195" width="280" height="130" rx="12"/>
+  <text class="lbl" x="230" y="253" text-anchor="middle">You</text>
+  <text class="mono sublbl muted" x="230" y="278" text-anchor="middle">work@ · personal@</text>
+
+  <!-- top: solid, allowed, left to right -->
+  <line class="flow" x1="374" y1="246" x2="1126" y2="246" marker-end="url(#ah5)"/>
+
+  <!-- bottom: dashed, blocked, right to left -->
+  <line x1="1126" y1="296" x2="374" y2="296" stroke="#6B6A63" stroke-width="1.8" stroke-dasharray="2 7" stroke-linecap="round" marker-end="url(#blocked5)"/>
+
+  <!-- right: the pi -->
+  <rect class="card" x="1130" y="195" width="280" height="130" rx="12"/>
+  <text class="lbl" x="1270" y="253" text-anchor="middle">The Pi</text>
+  <text class="mono sublbl muted" x="1270" y="278" text-anchor="middle">tag:homelab</text>
+</svg>
