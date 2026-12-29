@@ -5,7 +5,7 @@ pubDate: 2026-12-28
 author: "Kaine Cohen"
 tags: ["homelab", "tailscale", "gitops", "security", "raspberry-pi", "github-actions", "zero-trust"]
 slug: "gitops-tailscale-acl"
-draft: true
+draft: false
 ---
 
 **What does the below show us?**
