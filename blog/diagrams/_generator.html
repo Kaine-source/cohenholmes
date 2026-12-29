@@ -202,6 +202,40 @@
 </svg>
 </div>
 
+<!-- ============ DIAGRAM 5 (blog post 3) ============ -->
+<div class="sheet">
+<svg id="svg5" width="1500" height="520" viewBox="0 0 1500 520" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="1500" height="520" fill="var(--paper)"/>
+  <defs>
+    <marker id="ah5" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="var(--ink)"/>
+    </marker>
+    <marker id="blocked5" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="9" markerHeight="9" orient="auto">
+      <circle cx="5" cy="5" r="4.3" fill="none" stroke="var(--signal)" stroke-width="1.6"/>
+      <line x1="2.2" y1="7.8" x2="7.8" y2="2.2" stroke="var(--signal)" stroke-width="1.6"/>
+    </marker>
+  </defs>
+
+  <text class="display fig-title" x="45" y="50">Access between you and the Pi</text>
+
+  <!-- left: you -->
+  <rect class="card" x="90" y="195" width="280" height="130" rx="12"/>
+  <text class="lbl" x="230" y="253" text-anchor="middle">You</text>
+  <text class="mono sublbl muted" x="230" y="278" text-anchor="middle">work@ &middot; personal@</text>
+
+  <!-- top: solid, allowed, left to right -->
+  <line class="flow" x1="374" y1="246" x2="1126" y2="246" marker-end="url(#ah5)"/>
+
+  <!-- bottom: dashed, blocked, right to left -->
+  <line x1="1126" y1="296" x2="374" y2="296" stroke="var(--muted)" stroke-width="1.8" stroke-dasharray="2 7" stroke-linecap="round" marker-end="url(#blocked5)"/>
+
+  <!-- right: the pi -->
+  <rect class="card" x="1130" y="195" width="280" height="130" rx="12"/>
+  <text class="lbl" x="1270" y="253" text-anchor="middle">The Pi</text>
+  <text class="mono sublbl muted" x="1270" y="278" text-anchor="middle">tag:homelab</text>
+</svg>
+</div>
+
 <script>
 var SVGNS = "http://www.w3.org/2000/svg";
 function el(name, attrs, text){
