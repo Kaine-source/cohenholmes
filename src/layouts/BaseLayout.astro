@@ -59,6 +59,7 @@ const navLinks = [
      connect-src 'none' (and non-matching script-src hash) by the time it parses —
      it only actually reports on pages with no such restriction (/, /blog, /404). -->
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "57522c0a2872438ba08f89975b97a4e4"}'></script>
+<script defer src="/js/festive.js"></script>
 <style>
   /* Self-hosted — replaces the Google Fonts request these three families used
      to load. Cormorant Garamond and DM Sans ship as variable fonts, so one
@@ -118,6 +119,48 @@ const navLinks = [
        brand link) since 3:1 covers it. */
     --accent-on-dark:#D97A42;
     --cream:#F7F4EF;
+    /* The header/footer are dark year-round and never switch (see the dark
+       media query below), so text on them needs a token that doesn't switch
+       either — --cream itself becomes dark navy in dark mode, since it's the
+       page-background token, which would make header text using it collide
+       with the header's own background. */
+    --chrome-text:#F7F4EF;
+    /* Shared page-body tokens — every page's own <style> block should use
+       these rather than hardcoding hex, so dark mode (below) only needs to
+       be taught once, here, not in every file that uses them. */
+    --muted:#4A4A5A;
+    --faint:#6B6975;
+    --border:#E3DFD3;
+    --card:#FCFAF6;
+    --tag-bg:#EDE8DD;
+    --hover-bg:#F1E2D6;
+    /* Longer-form prose text (post summaries, blog post bodies) — slightly
+       softer than heading text, slightly darker than --muted. Was two
+       inconsistent near-navy shades (#3A3A48, #26263A) scattered across
+       files; consolidated to one. */
+    --body:#26263A;
+    --error:#9B1C1C;
+    --input-border:#8C8A95;
+  }
+  :root{ color-scheme:light dark; }
+  /* The header/footer are already dark-themed year-round (navy-deep bg, cream
+     text) and need no change here — only the cream page body needs a dark
+     variant. */
+  @media (prefers-color-scheme: dark){
+    :root{
+      --cream:#1A1A2E;
+      --navy:#F3F1EA;
+      --accent-text:#D97A42;
+      --muted:#C9C7D6;
+      --faint:#8C8AA0;
+      --border:#333B52;
+      --card:#20263C;
+      --tag-bg:#262C44;
+      --hover-bg:#2A2F48;
+      --body:#D8D5CC;
+      --error:#F2928C;
+      --input-border:#5A6378;
+    }
   }
   :global(*){box-sizing:border-box; margin:0; padding:0;}
   html{ background:var(--cream); }
@@ -144,7 +187,7 @@ const navLinks = [
 
   header.site{
     background:var(--navy-deep);
-    color:var(--cream);
+    color:var(--chrome-text);
   }
   .pagehead{
     display:flex;
@@ -159,7 +202,7 @@ const navLinks = [
     font-size:20px;
     font-weight:600;
     letter-spacing:0.01em;
-    color:var(--cream);
+    color:var(--chrome-text);
     text-decoration:none;
   }
   .pagehead .brand:hover{ color:var(--accent); }
@@ -172,7 +215,7 @@ const navLinks = [
     text-decoration:none;
   }
   .subnav a:hover{ color:var(--accent-on-dark); }
-  .subnav a[aria-current="page"]{ color:var(--cream); }
+  .subnav a[aria-current="page"]{ color:var(--chrome-text); }
 
   main{ flex:1; padding-bottom:80px; }
 
@@ -215,6 +258,35 @@ const navLinks = [
     gap:8px;
   }
   footer.site .note{ color:#8C8AA0; }
+
+  /* Festive season only (public/js/festive.js) — no-op the rest of the year
+     since nothing with these classes exists in the DOM outside that window.
+     :global() is required: these elements are created at runtime via
+     document.createElement, so they never carry Astro's scoping attribute
+     and a normal scoped selector here would silently never match them. */
+  :global(.festive-flake){
+    margin-left:4px;
+    font-size:0.75em;
+    opacity:0.85;
+  }
+  :global(.festive-snow){
+    position:fixed;
+    inset:0;
+    overflow:hidden;
+    pointer-events:none;
+    z-index:5;
+  }
+  :global(.festive-snow .snowflake){
+    position:absolute;
+    top:-10%;
+    color:#CBD5E6;
+    animation:festive-fall linear infinite;
+    will-change:transform;
+  }
+  @keyframes festive-fall{
+    from{ transform:translateY(0) translateX(0); }
+    to{ transform:translateY(110vh) translateX(20px); }
+  }
 </style>
 </head>
 <body>

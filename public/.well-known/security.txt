@@ -1,0 +1,5 @@
+# Found a security issue on cohenholmes.co.uk? Please report it here.
+Contact: mailto:kaine.cohen@cohenholmes.co.uk
+Expires: 2027-12-01T00:00:00Z
+Preferred-Languages: en
+Canonical: https://cohenholmes.co.uk/.well-known/security.txt

@@ -40,7 +40,7 @@ const posts = (await getCollection('blog', ({ data }) => !data.draft))
 <style>
   .lede{
     font-size:16px;
-    color:#4A4A5A;
+    color:var(--muted);
     max-width:56ch;
     margin-bottom:36px;
   }
@@ -52,7 +52,7 @@ const posts = (await getCollection('blog', ({ data }) => !data.draft))
   }
   .state{
     font-size:14px;
-    color:#4A4A5A;
+    color:var(--muted);
   }
   .posts{
     list-style:none;
@@ -60,10 +60,10 @@ const posts = (await getCollection('blog', ({ data }) => !data.draft))
     flex-direction:column;
   }
   .post{
-    border-top:1px solid #E3DFD3;
+    border-top:1px solid var(--border);
     padding:26px 0;
   }
-  .post:last-child{ border-bottom:1px solid #E3DFD3; }
+  .post:last-child{ border-bottom:1px solid var(--border); }
   .title-link{
     text-decoration:none;
     color:var(--navy);
@@ -76,13 +76,13 @@ const posts = (await getCollection('blog', ({ data }) => !data.draft))
     font-family:var(--font-body);
     font-size:12px;
     font-weight:500;
-    color:#6B6975;
+    color:var(--faint);
     text-transform:uppercase;
     letter-spacing:0.04em;
   }
   .post-desc{
     font-size:15px;
-    color:#3A3A48;
+    color:var(--body);
     max-width:64ch;
   }
 </style>

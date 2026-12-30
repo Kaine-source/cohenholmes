@@ -1,0 +1,21 @@
+{
+  "name": "cohenholmes-comments",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted comment system for the CohenHolmes blog: public submit/list API behind Turnstile, moderation queue behind Cloudflare Access, and a bearer-token pending-count endpoint for the homelab dashboard.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "node test/smoke.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261019.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.151.2"
+  }
+}

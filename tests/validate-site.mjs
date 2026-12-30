@@ -21,7 +21,7 @@ const headers = readFileSync(headersPath, 'utf8');
 
 // Cloudflare Pages applies this file's rules to every response. These headers have no
 // interaction with each page's own CSP <meta> tag (set per-route below) — a route-aware
-// policy belongs in the page itself, not this file, so that giscus.app on blog posts and
+// policy belongs in the page itself, not this file, so that Turnstile on blog posts and
 // the stricter ca-builder/ai-governance-check policies never have to coexist with a
 // second, file-level CSP that browsers would additionally AND against theirs.
 assert(/^\/\*$/m.test(headers), 'Wildcard path rule is missing from _headers');
@@ -72,17 +72,22 @@ assert(sitemap.includes('https://cohenholmes.co.uk/about'), 'about: sitemap rout
   assert(cspIndex !== -1 && jsonLdIndex !== -1 && cspIndex < jsonLdIndex, 'homepage: CSP meta tag must come before the JSON-LD script in document order');
 }
 
-// Every built blog post (not the index) must allow giscus.app — client.js plus the
-// comment iframe it injects — without broadening script-src beyond self/beacon/giscus.
+// Every built blog post (not the index) must allow Turnstile — api.js plus the challenge
+// iframe it injects — without broadening script-src beyond self/beacon/Turnstile.
 const blogSlugDirs = readdirSync('dist/blog', { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && existsSync(`dist/blog/${entry.name}/index.html`))
   .map((entry) => entry.name);
 assert(blogSlugDirs.length > 0, 'No built blog post directories found under dist/blog');
 for (const slug of blogSlugDirs) {
-  checkBaselineCsp(`blog post (${slug})`, `dist/blog/${slug}/index.html`, {
-    extra: ["script-src 'self' https://static.cloudflareinsights.com https://giscus.app", 'frame-src https://giscus.app'],
+  const { page } = checkBaselineCsp(`blog post (${slug})`, `dist/blog/${slug}/index.html`, {
+    extra: ["script-src 'self' https://static.cloudflareinsights.com https://challenges.cloudflare.com;", 'frame-src https://challenges.cloudflare.com;'],
   });
+  assert(!page.includes('giscus'), `blog post (${slug}): giscus must not be referenced`);
+  assert(/<script src="\/js\/comments\.js" defer><\/script>/.test(page), `blog post (${slug}): deferred comments script is missing`);
 }
+const commentsScript = readFileSync('dist/js/comments.js', 'utf8');
+new Function(commentsScript);
+assert(!/innerHTML|outerHTML|insertAdjacentHTML/.test(commentsScript), 'comments.js: unsafe dynamic HTML API detected');
 
 // Self-consistency rather than a hardcoded post count: the feed and the blog index are
 // built from the same (non-draft) collection query, so their item counts must agree —
@@ -151,7 +156,7 @@ checkToolPage('ca-builder', '/ca-builder', { banInnerHTML: false });
 const aiPage = checkToolPage('ai-governance-check', '/ai-governance-check');
 
 const questionCount = (aiPage.match(/\n\s*domain:'/g) || []).length;
-assert(questionCount === 12, `Expected 12 questions, found ${questionCount}`);
+assert(questionCount === 15, `Expected 15 questions, found ${questionCount}`);
 
 const domains = [...new Set([...aiPage.matchAll(/domain:'([^']+)'/g)].map(match => match[1]))].sort();
 assert(
@@ -164,9 +169,9 @@ const levelMatches = [...aiPage.matchAll(/\{max:(\d+),label:'([^']+)'/g)]
 assert(levelMatches.length === 5, `Expected 5 maturity levels, found ${levelMatches.length}`);
 
 const boundaries = [
-  [0, 'Foundation'], [6, 'Foundation'], [7, 'Developing'], [12, 'Developing'],
-  [13, 'Controlled'], [18, 'Controlled'], [19, 'Operational'], [22, 'Operational'],
-  [23, 'Adaptive'], [24, 'Adaptive']
+  [0, 'Foundation'], [8, 'Foundation'], [9, 'Developing'], [16, 'Developing'],
+  [17, 'Controlled'], [23, 'Controlled'], [24, 'Operational'], [27, 'Operational'],
+  [28, 'Adaptive'], [30, 'Adaptive']
 ];
 for (const [score, expected] of boundaries) {
   const actual = levelMatches.find(level => score <= level.max)?.label;
