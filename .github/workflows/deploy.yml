@@ -6,6 +6,8 @@ on:
 
 jobs:
   deploy:
+    outputs:
+      latest-post: ${{ steps.expected.outputs.latest }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -28,3 +30,29 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy
+
+      - name: Record latest post from the deployed build
+        id: expected
+        continue-on-error: true
+        run: node scripts/check-production-mcp.mjs --expected dist/blog/index.html
+
+  mcp-health:
+    name: Check public blog MCP
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Compare deployed blog and MCP with the production build
+        env:
+          EXPECTED_LATEST_POST: ${{ needs.deploy.outputs.latest-post }}
+        run: node scripts/check-production-mcp.mjs
