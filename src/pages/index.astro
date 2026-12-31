@@ -11,17 +11,18 @@ const [latestPost] = (await getCollection('blog', ({ data }) => !data.draft))
   canonicalPath="/"
   ogDescription="Security, identity, and the practical realities of AI adoption."
 >
-  <meta slot="head" http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://static.cloudflareinsights.com 'sha256-TabMFQKHyLWsgCv5tUFaVRfF8UmRmqbgnhmKnzAMstg='; connect-src 'self' https://cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; base-uri 'self'; form-action 'self'; object-src 'none'">
+  <meta slot="head" http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://static.cloudflareinsights.com 'sha256-N5QbCLMoROKamkeCvVllQF9rFrF21qESgnY7ICwswbc='; connect-src 'self' https://cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; base-uri 'self'; form-action 'self'; object-src 'none'">
   <script type="application/ld+json" slot="head" is:inline set:html={JSON.stringify({
     "@context": "https://schema.org",
-    "@type": "Organization",
+    "@type": "WebSite",
     "name": "CohenHolmes",
     "url": "https://cohenholmes.co.uk/",
     "sameAs": ["https://linkedin.com/in/kainecohen"],
-    "founder": {
+    "author": {
       "@type": "Person",
       "name": "Kaine Cohen",
-      "jobTitle": "Security and AI Governance Consultant"
+      "jobTitle": "Security and AI Governance Consultant",
+      "url": "https://cohenholmes.co.uk/about"
     },
     "knowsAbout": [
       "Microsoft 365 security",
@@ -44,7 +45,7 @@ const [latestPost] = (await getCollection('blog', ({ data }) => !data.draft))
 
     <div class="actions">
       <a class="button primary" href="/blog">Read the writing</a>
-      <a class="button" href="/about">About the person behind it →</a>
+      <a class="button" href="#focus">Explore the tools →</a>
     </div>
   </section>
 
