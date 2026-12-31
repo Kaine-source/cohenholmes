@@ -71,12 +71,16 @@ in `wrangler.toml`, not passed at deploy time.
 
 ## Production health check
 
-After a successful Pages production deploy, the GitHub Actions workflow compares the
-newest post built by Astro with both the live blog index and the public Worker's
-`get_latest_post` MCP response. The independent index comparison catches cases
-where the RSS-backed Worker is stale even though Pages is live. The check needs no
-Cloudflare credentials, reports failures in the Actions run, and does not roll
-back the site. The Worker is still deployed separately.
+`scripts/check-production-mcp.mjs` (repo root) compares the newest post built by
+Astro with both the live blog index and this Worker's `get_latest_post` MCP
+response — catching cases where the RSS-backed Worker is stale even though Pages
+is live. It needs no Cloudflare credentials and never rolls back the site.
+
+It runs from the Pi monitoring setup, not GitHub Actions — a GitHub-hosted runner
+fetching the production domain gets a 403 (see `docs/pi-production-check.md` at
+the repo root for the full handoff and the reasoning). The deploy workflow still
+records the build's own latest post in its run summary for visibility, but the
+live comparison itself happens on the Pi.
 
 Run the check's offline regression cases from the repository root with
 `node scripts/check-production-mcp.mjs --self-test`.

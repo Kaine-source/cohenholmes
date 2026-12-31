@@ -6,8 +6,6 @@ on:
 
 jobs:
   deploy:
-    outputs:
-      latest-post: ${{ steps.expected.outputs.latest }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -32,27 +30,14 @@ jobs:
           command: pages deploy
 
       - name: Record latest post from the deployed build
-        id: expected
         continue-on-error: true
         run: node scripts/check-production-mcp.mjs --expected dist/blog/index.html
 
-  mcp-health:
-    name: Check public blog MCP
-    needs: deploy
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-
-      - name: Compare deployed blog and MCP with the production build
-        env:
-          EXPECTED_LATEST_POST: ${{ needs.deploy.outputs.latest-post }}
-        run: node scripts/check-production-mcp.mjs
+# Live verification against the public site and the MCP Worker used to run here
+# as a second job, straight after deploy. It's moved to the Pi monitoring
+# architecture instead (see docs/pi-production-check.md) — GitHub-hosted
+# runners get a 403 from the production domain (see issue #65 and the first
+# run of this job on 2026-12-31), almost certainly Cloudflare's bot/security
+# protection treating the runner's datacenter IP the same way it already
+# treats every other non-residential visitor. The Pages deploy above is
+# unaffected either way: it was never gated on this check, and still isn't.

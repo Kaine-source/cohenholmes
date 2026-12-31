@@ -1,3 +1,24 @@
+// Compares the production build's newest post against the live public blog
+// index and the public MCP Worker's `get_latest_post` response. Catches the
+// case where the Worker (which reads RSS) goes stale even though Pages is
+// serving the new build fine.
+//
+// Three modes:
+//   --self-test           offline regression cases, safe to run anywhere
+//   --expected <built index.html>   print/record the build's own latest post
+//   (no args)              live check; needs EXPECTED_LATEST_POST set to the
+//                          JSON `--expected` printed, e.g. from the Pi's own
+//                          local build of the same commit that's deployed
+//
+// Deliberately NOT run from GitHub Actions for the live-check mode: a
+// GitHub-hosted runner fetching the production domain gets a 403 (see issue
+// #65 and docs/pi-production-check.md) — almost certainly Cloudflare's own
+// bot/security protection treating the runner's datacenter IP like any other
+// non-residential visitor. The deploy workflow still runs `--expected` right
+// after deploying, purely to record what shipped in the run's own summary;
+// nothing in CI consumes that value anymore. The live check is meant to run
+// from the Pi monitoring setup instead, which already has a residential IP
+// and an established pattern for this (see docs/pi-production-check.md).
 import assert from 'node:assert/strict';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -151,9 +172,16 @@ const [mode, builtIndex] = process.argv.slice(2);
 if (mode === '--self-test') {
   await selfTest();
 } else if (mode === '--expected') {
-  const expected = JSON.stringify(latestFromIndex(readFileSync(builtIndex, 'utf8')));
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'latest=' + expected + '\n');
-  else console.log(expected);
+  const expected = latestFromIndex(readFileSync(builtIndex, 'utf8'));
+  const json = JSON.stringify(expected);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'latest=' + json + '\n');
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+      '### This deploy\n\nLatest post in the build: **' + expected.title + '** → ' + expected.link +
+      '\n\nLive verification against the public site and MCP runs separately, from the Pi monitoring ' +
+      'architecture (see docs/pi-production-check.md) — not from this workflow.\n');
+  }
+  if (!process.env.GITHUB_OUTPUT && !process.env.GITHUB_STEP_SUMMARY) console.log(json);
 } else {
   const expected = JSON.parse(process.env.EXPECTED_LATEST_POST ?? 'null');
   assert(expected?.title && expected?.link, 'Missing latest post from the deployed build');
