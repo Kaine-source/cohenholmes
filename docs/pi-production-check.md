@@ -26,12 +26,30 @@ install on the Pi, and any Cloudflare-side change, is a separate, reviewed step.
    to run, and building the wrong commit would compare the live site against a build
    that was never actually shipped. Each deploy now writes its own commit to a small
    public file, so fetch the deployed commit from the same place the live site itself
-   reports it:
+   reports it — **then confirm it against GitHub's own record before trusting it,
+   not just the live site's say-so.** `deployed-commit.txt` is fetched over the open
+   internet, and the next step runs `npm ci` (arbitrary install scripts) and a full
+   build against whatever SHA this returns — check it out and build it only once
+   GitHub's own deploy history confirms it's real, not on the file's content alone:
    ```sh
    DEPLOYED_SHA="$(curl -fsS https://cohenholmes.co.uk/deployed-commit.txt)"
+
+   # Trust, but verify: only check out a SHA that GitHub's own Actions history shows
+   # as the head of an actual successful `deploy` run on main — not just whatever
+   # deployed-commit.txt happens to contain.
+   trusted="$(gh api "repos/Kaine-source/cohenholmes/actions/workflows/deploy.yml/runs?status=success&branch=main&per_page=20" \
+     --jq ".workflow_runs[] | select(.head_sha == \"$DEPLOYED_SHA\") | .head_sha" | head -1)"
+   if [ -z "$trusted" ]; then
+     echo "deployed-commit.txt reports $DEPLOYED_SHA, which isn't among the last 20" \
+          "successful deploy runs on main — refusing to check it out or build it." >&2
+     exit 1
+   fi
+
    git fetch origin main
    git checkout "$DEPLOYED_SHA"
    ```
+   This needs the same `gh`-authenticated token as the issue-reporting step below (read
+   access to Actions runs is enough; no write scope needed for this part).
 2. Build exactly that commit and get its expected `{title, link}`:
    ```sh
    npm ci && npm run build

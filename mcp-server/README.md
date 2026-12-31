@@ -76,11 +76,13 @@ Astro with both the live blog index and this Worker's `get_latest_post` MCP
 response — catching cases where the RSS-backed Worker is stale even though Pages
 is live. It needs no Cloudflare credentials and never rolls back the site.
 
-It runs from the Pi monitoring setup, not GitHub Actions — a GitHub-hosted runner
-fetching the production domain gets a 403 (see `docs/pi-production-check.md` at
-the repo root for the full handoff and the reasoning). The deploy workflow still
-records the build's own latest post in its run summary for visibility, but the
-live comparison itself happens on the Pi.
+GitHub Actions can't run it directly — a GitHub-hosted runner fetching the production
+domain gets a 403 — so it's planned to move to the Pi monitoring setup instead (see
+`docs/pi-production-check.md` at the repo root for the full handoff and the
+reasoning). **That Pi-side check is not installed or running yet;** until it is,
+nothing automated compares the live site or MCP Worker against what's actually
+deployed. The deploy workflow still records the build's own latest post in its run
+summary for visibility, which is as far as the automation currently goes.
 
 Run the check's offline regression cases from the repository root with
 `node scripts/check-production-mcp.mjs --self-test`.
