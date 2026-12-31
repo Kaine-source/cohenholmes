@@ -48,6 +48,6 @@ This isn't a contradiction of what I wrote before. It's the same argument, one l
 
 ## Where this shows up in practice
 
-This is most of what the [AI Governance Readiness Check](https://cohenholmes.co.uk/ai-governance-check) on this site is actually testing for — not "have you turned on Copilot," but whether your organisation has answered the ownership and access questions before an agent needs them answered. If you haven't looked at it since it was AI chat and not agents, it's worth another five minutes.
+This is most of what the [AI Governance Readiness Check](https://cohenholmes.co.uk/ai-governance-check) on this site is actually testing for — not "have you turned on Copilot," but whether your organisation has answered the ownership and access questions before an agent needs them answered. If you haven't looked at it since it was AI chat and not agents, it's worth another six minutes.
 
 I'm glad I wrote the original piece — the people argument was right, and I'd make it again. I just didn't know yet what "the technology" would turn out to mean.
