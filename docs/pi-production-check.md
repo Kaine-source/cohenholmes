@@ -34,6 +34,15 @@ install on the Pi, and any Cloudflare-side change, is a separate, reviewed step.
    ```sh
    DEPLOYED_SHA="$(curl -fsS https://cohenholmes.co.uk/deployed-commit.txt)"
 
+   # Shape-check first: deployed-commit.txt is plain text served over the open
+   # internet, so confirm it's actually a 40-char hex SHA before it goes anywhere
+   # near a query string, a checkout, or a build.
+   if ! [[ "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+     echo "deployed-commit.txt returned something that isn't a 40-char hex SHA:" \
+          "'$DEPLOYED_SHA' — refusing to use it." >&2
+     exit 1
+   fi
+
    # Trust, but verify: only check out a SHA that GitHub's own Actions history shows
    # as the head of an actual successful `deploy` run on main — not just whatever
    # deployed-commit.txt happens to contain.
