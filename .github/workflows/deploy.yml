@@ -19,6 +19,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Record the commit this build is
+        run: echo -n "${{ github.sha }}" > public/deployed-commit.txt
+
       - name: Build
         run: npm run build
 
@@ -34,10 +37,13 @@ jobs:
         run: node scripts/check-production-mcp.mjs --expected dist/blog/index.html
 
 # Live verification against the public site and the MCP Worker used to run here
-# as a second job, straight after deploy. It's moved to the Pi monitoring
-# architecture instead (see docs/pi-production-check.md) — GitHub-hosted
-# runners get a 403 from the production domain (see issue #65 and the first
-# run of this job on 2026-12-31), almost certainly Cloudflare's bot/security
-# protection treating the runner's datacenter IP the same way it already
-# treats every other non-residential visitor. The Pages deploy above is
-# unaffected either way: it was never gated on this check, and still isn't.
+# as a second job, straight after deploy. GitHub-hosted runners get a 403 from
+# the production domain (see issue #65 and the first run of this job on
+# 2026-12-31), almost certainly Cloudflare's bot/security protection treating
+# the runner's datacenter IP the same way it already treats every other
+# non-residential visitor. The Pages deploy above is unaffected either way: it
+# was never gated on this check, and still isn't.
+#
+# Intended replacement: the Pi monitoring setup (see docs/pi-production-check.md
+# for what it needs to do and why). NOT YET installed or tested there — until
+# it is, no automated check verifies the live site/MCP against what's deployed.

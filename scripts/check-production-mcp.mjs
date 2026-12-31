@@ -17,7 +17,9 @@
 // non-residential visitor. The deploy workflow still runs `--expected` right
 // after deploying, purely to record what shipped in the run's own summary;
 // nothing in CI consumes that value anymore. The live check is meant to run
-// from the Pi monitoring setup instead, which already has a residential IP
+// from the Pi monitoring setup instead (not yet installed or tested there —
+// see docs/pi-production-check.md for current status), which already has a
+// residential IP
 // and an established pattern for this (see docs/pi-production-check.md).
 import assert from 'node:assert/strict';
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -178,8 +180,10 @@ if (mode === '--self-test') {
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY,
       '### This deploy\n\nLatest post in the build: **' + expected.title + '** → ' + expected.link +
-      '\n\nLive verification against the public site and MCP runs separately, from the Pi monitoring ' +
-      'architecture (see docs/pi-production-check.md) — not from this workflow.\n');
+      '\n\n**Live verification status: not currently running anywhere.** It\'s intended ' +
+      'to move to the Pi monitoring setup (see docs/pi-production-check.md), but that ' +
+      'hasn\'t been installed or tested yet — this deploy has no automated check that ' +
+      'the live site or MCP Worker actually serve it.\n');
   }
   if (!process.env.GITHUB_OUTPUT && !process.env.GITHUB_STEP_SUMMARY) console.log(json);
 } else {

@@ -1,5 +1,11 @@
 # Production MCP/blog check — handoff to the Pi monitoring setup
 
+**Current status: not running anywhere yet.** The GitHub Actions version is removed
+(see below for why) and the Pi-side replacement hasn't been installed or tested. Until
+it is, there is no automated check that the live site and the MCP Worker actually
+agree with what was last deployed — that gap is real and should stay visible until
+this handoff is actually picked up, not quietly assumed away.
+
 This replaces the GitHub Actions `mcp-health` job that used to run after every deploy.
 That job fetched `https://cohenholmes.co.uk/blog/` straight from a GitHub-hosted runner
 and got a 403 on its very first production run (31 Dec 2026) — the same symptom
@@ -15,41 +21,57 @@ install on the Pi, and any Cloudflare-side change, is a separate, reviewed step.
 
 ## What the check needs to do
 
-1. Get the expected `{title, link}` for the commit that's actually deployed. Simplest
-   path: on the Pi, `git pull` this repo, `npm ci && npm run build`, then:
+1. **Get the commit that's actually deployed — don't assume it's whatever `main` is
+   right now.** `main` can move between a deploy and whenever the Pi's check happens
+   to run, and building the wrong commit would compare the live site against a build
+   that was never actually shipped. Each deploy now writes its own commit to a small
+   public file, so fetch the deployed commit from the same place the live site itself
+   reports it:
    ```sh
+   DEPLOYED_SHA="$(curl -fsS https://cohenholmes.co.uk/deployed-commit.txt)"
+   git fetch origin main
+   git checkout "$DEPLOYED_SHA"
+   ```
+2. Build exactly that commit and get its expected `{title, link}`:
+   ```sh
+   npm ci && npm run build
    node scripts/check-production-mcp.mjs --expected dist/blog/index.html
    ```
    prints that JSON (also written to `$GITHUB_STEP_SUMMARY` if set, which won't be the
    case on the Pi — so it lands on stdout).
-2. Feed that into the live check:
+3. Feed that into the live check:
    ```sh
-   EXPECTED_LATEST_POST='<json from step 1>' node scripts/check-production-mcp.mjs
+   EXPECTED_LATEST_POST='<json from step 2>' node scripts/check-production-mcp.mjs
    ```
-   Exit 0 = public blog index and the MCP Worker both agree with the build. Exit 1 =
-   they don't, or either is unreachable — the printed error says which.
+   Exit 0 = public blog index and the MCP Worker both agree with the deployed commit.
+   Exit 1 = they don't, or either is unreachable — the printed error says which.
 
 Run `node scripts/check-production-mcp.mjs --self-test` any time to sanity-check the
 script itself (offline, no network) before relying on it.
 
-## Reporting a failure — reuse the existing pattern, don't invent a new one
+## Reporting a failure — reuse the existing pattern, with its own label
 
-The retired `uptime.yml` already had a working, proven open-issue / auto-close flow.
-Wire the live check into the same shape rather than a new reporting path:
+The retired `uptime.yml` already had a working, proven open-issue / auto-close flow —
+reuse that shape, but **with a label scoped to this check specifically**, not the
+shared `monitoring` label the DNS/SPF/DKIM checks already running on the Pi use.
+Searching or auto-closing by the shared label would catch — and could wrongly close —
+an unrelated monitoring issue that's still genuinely failing. Apply `monitoring` too
+if you want it to also show up in that umbrella view, but every search/close below
+keys on the dedicated label alone:
 
 ```sh
 # on failure:
-gh label create monitoring --color B60205 --description "Automated site monitoring" --force
-existing="$(gh issue list --label monitoring --state open --json number --jq '.[0].number // empty')"
+gh label create mcp-blog-check --color B60205 --description "Production MCP/blog verification" --force
+existing="$(gh issue list --label mcp-blog-check --state open --json number --jq '.[0].number // empty')"
 body="A production MCP/blog check failed on the Pi. [details/log excerpt here]"
 if [ -n "$existing" ]; then
   gh issue comment "$existing" --body "Still failing — $body"
 else
-  gh issue create --label monitoring --title "Production MCP/blog check is failing" --body "$body"
+  gh issue create --label mcp-blog-check --label monitoring --title "Production MCP/blog check is failing" --body "$body"
 fi
 
-# on recovery:
-for n in $(gh issue list --label monitoring --state open --json number --jq '.[].number'); do
+# on recovery — only this check's own label, never the shared one:
+for n in $(gh issue list --label mcp-blog-check --state open --json number --jq '.[].number'); do
   gh issue comment "$n" --body "Recovered — checks passing again."
   gh issue close "$n"
 done
@@ -69,6 +91,7 @@ whatever runs on the Pi — a separate credential/secret decision, not made here
   for the options considered (a scoped WAF skip rule keyed to a secret header was the
   leading one, specifically because it doesn't loosen protection for anyone else).
 - No cron, systemd timer, or script is installed on the Pi by this PR.
+- No live verification is currently running anywhere — see the status note at the top.
 
 ## Suggested schedule
 
