@@ -57,9 +57,18 @@ Pi-side script below, so both sides of this contract are validated identically).
 Because Astro's build already copies `dist/` wholesale into what `wrangler pages
 deploy` publishes, this file ships to `https://cohenholmes.co.uk/expected-content.json`
 as part of the exact same job run that performs the Pages deploy. **The same
-manifest is also uploaded as a GitHub Actions artifact** (name
-`expected-content-manifest`), tied to that exact run, fetchable later via
+manifest is also uploaded as a GitHub Actions artifact**, tied to that exact run
+*and attempt*, fetchable later via
 `GET /repos/Kaine-source/cohenholmes/actions/runs/{run_id}/artifacts`.
+
+The artifact's name is attempt-qualified — `expected-content-manifest-attempt-N`,
+where `N` is `github.run_attempt` at upload time — not a bare, attempt-agnostic
+name. GitHub's list-artifacts-for-a-run API returns artifacts from *every*
+attempt of a run together, with no documented ordering guarantee; if this job
+ever ran more than once within the same run (a full re-run, not the
+health-only rerun described below), a bare name could resolve to either
+attempt's artifact. Baking the attempt number into the name makes the lookup
+an exact match instead of "most likely first result".
 
 ### Why both a public file *and* an artifact — the stale three-way agreement
 
@@ -113,11 +122,37 @@ the reasoning isn't lost:
    download **or from the local cache** — its own `runId`, `runAttempt` and
    `commit` are asserted to match the independently-selected run's, not just
    assumed. See `assertManifestMatchesSelectedRun()`, called on both paths.
+3. **"The deploy job's own conclusion" isn't the deploy job's own *attempt*.**
+   GitHub's "re-run failed jobs" creates a new attempt for the *whole run*
+   without re-running jobs that already succeeded — if only `mcp-health` is
+   re-run, the run's overall `run_attempt` advances, but `deploy`'s own last
+   execution, and the artifact it uploaded, are still the earlier attempt's.
+   Selecting by the job's *own* `run_attempt` (not the run's overall attempt
+   count) means a health-only rerun is never mistaken for a new Pages deploy —
+   it correctly keeps pointing at the attempt that actually ran `deploy`. See
+   `getDeployJobInfo()`.
+4. **Identical commit/title/link can mask a mismatched attempt or build time.**
+   Dot reproduced this directly: the independently-selected run's artifact was
+   run 42 attempt 2 (a genuine redeploy), but the live site's own
+   `expected-content.json` was still run 42 attempt 1 — an earlier attempt of
+   the *same* run. Rebuilding the same commit twice produces identical blog
+   content, so comparing only `{commit, title, link}` between the artifact and
+   the live manifest passed this as healthy. It shouldn't have: manifest-write,
+   artifact-upload and Deploy all happen within one job execution, so if the
+   live manifest names a different run, attempt or build time than the
+   independently-selected evidence, the live site was not actually produced by
+   *that* deploy, whatever its content happens to look like. The fix: compare
+   the **complete** validated manifests — `runId`, `runAttempt` and `builtAt`
+   included, not just the content fields — between the artifact and the live
+   site. See the full `assert.deepEqual(publicManifest, truth, ...)` in
+   `runMonitor()`.
 
-Both gaps had synthetic regressions reproducing them added to `--self-test`
-(along with a case for a run whose deploy job succeeded but which has no
-artifact at all — the check must fail closed on *that* run's missing evidence,
-never silently fall back to an older run's).
+All four gaps had synthetic regressions reproducing them added to
+`--self-test` (along with a case for a run whose deploy job succeeded but
+which has no artifact at all — the check must fail closed on *that* run's
+missing evidence, never silently fall back to an older run's — and a case
+proving a genuine health-only rerun is still reported healthy, not wrongly
+rejected or wrongly treated as fresh evidence).
 
 ## What the check needs to do
 
@@ -147,38 +182,49 @@ unreachable — **the check fails closed on all of these**, never falling back t
 
 Internally, it does this in order: scan a bounded window (20) of the most recent
 `deploy.yml` runs on `main`, newest first, checking each run's **deploy job's
-own conclusion** (never the run's overall status — see "Binding evidence..."
-above) until one succeeded; fetch *that run's* `expected-content-manifest`
-artifact (a zip — the script shells out to `unzip`, present by default on
-virtually every Linux distribution including Raspberry Pi OS); validate it
-against the manifest schema *and* against the selected run's own identity
-(runId/runAttempt/commit — see above); compare it against the live
-`expected-content.json`; then feed the artifact's `{title, link}` into the same
-live blog/MCP check `check-production-mcp.mjs`'s `mcp-health` job already uses
-(`check()`, reused via import, not duplicated).
+own conclusion and own run attempt** (never the run's overall status or
+overall attempt count — see "Binding evidence..." above) until one succeeded;
+fetch *that exact run-and-attempt's* attempt-qualified
+`expected-content-manifest-attempt-N` artifact (a zip — the script shells out
+to `unzip`, present by default on virtually every Linux distribution including
+Raspberry Pi OS); validate it against the manifest schema *and* against the
+selected run's own identity (runId/runAttempt/commit — see above); compare the
+**complete** manifest (including runId/runAttempt/builtAt, not just
+commit/title/link) against the live `expected-content.json`; then feed the
+artifact's `{title, link}` into the same live blog/MCP check
+`check-production-mcp.mjs`'s `mcp-health` job already uses (`check()`, reused
+via import, not duplicated).
 
 **Caching**: the artifact is only re-fetched when the independently-selected
-"latest successful run" changes — a local cache entry is bound to the exact
-run ID it came from, and is never reused once a newer successful run exists.
-Reading a cache hit still runs the full identity check above (a relabelled or
-tampered entry doesn't get to skip it just because its outer key matches), and
-a cache entry that fails either that check or its own schema validation is
-treated as broken evidence and fails closed rather than silently falling back
-to an unbound fresh fetch. The cache file itself is written atomically (a temp
-file, then renamed into place — never a reader sees a partial write) and with
-owner-only permissions (`0600`), not left world-readable in a shared temp
-directory. Override its location with `PI_MONITOR_CACHE_PATH` if the default
-(a file under the OS temp directory) isn't suitable.
+"latest successful run and attempt" changes — a local cache entry is bound to
+the exact run ID *and run attempt* it came from, and is never reused once a
+newer successful run or a newer attempt of the same run exists. Reading a
+cache hit still runs the full identity check above (a relabelled or tampered
+entry doesn't get to skip it just because its outer key matches), and a cache
+entry that fails either that check or its own schema validation is treated as
+broken evidence and fails closed rather than silently falling back to an
+unbound fresh fetch. The cache file itself is written atomically (a temp file,
+then renamed into place — never a reader sees a partial write), with
+owner-only permissions (`0600`) on the file, and in a directory created
+`0700` under the operator's own home directory (`~/.cache/cohenholmes-pi-monitor/`)
+rather than the shared, world-writable OS temp directory — a predictable path
+in a directory other local users can also write to is worth avoiding even
+though the file itself is also private. Override its location with
+`PI_MONITOR_CACHE_PATH` if that default isn't suitable.
 
 **Bounded I/O throughout**: every GitHub API call carries a timeout, the run
 scan is capped at 20 runs, and the artifact download itself is capped at 5MB
 (the real manifest is a few hundred bytes — anything near that cap is already
-very wrong, and this is refused rather than processed).
+very wrong, and this is checked **while the download streams in**, not only
+after the whole response has already been buffered, so an oversized body is
+rejected mid-stream rather than fully allocated into memory first).
 
 Run `node scripts/pi-production-monitor.mjs --self-test` any time to sanity-check
 the logic itself — fully offline, no network, no subprocess, no real files. It
-specifically includes the stale-three-way-agreement scenario described above, so
-a regression here would be caught before it ever reached the Pi.
+specifically includes the stale-three-way-agreement and stale-attempt scenarios
+described above, plus a genuine health-only rerun (which must still be reported
+healthy, not rejected), so a regression in any of this would be caught before it
+ever reached the Pi.
 
 ## Reporting a failure — reuse the existing pattern, with its own label
 
