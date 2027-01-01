@@ -81,10 +81,17 @@ domain gets a 403 — so it's planned to move to the Pi monitoring setup instead
 `docs/pi-production-check.md` at the repo root for the full handoff and the
 reasoning). **That Pi-side check is not installed or running yet;** until it is,
 nothing automated compares the live site or MCP Worker against what's actually
-deployed. The deploy workflow does publish `expected-content.json` (the exact
-`{commit, title, link}` that build produced) alongside the site on every deploy, so
-the Pi-side check, once installed, won't need to rebuild the site itself to know
-what to compare against — see `docs/pi-production-check.md` for the contract.
+deployed. The deploy workflow publishes a versioned `expected-content.json` manifest
+(`{schemaVersion, commit, runId, builtAt, title, link}`) both alongside the site and
+as a GitHub Actions artifact on every deploy. `scripts/pi-production-monitor.mjs`
+(also not yet installed on the Pi) is the script meant to consume it: it
+independently asks GitHub which deploy was actually the latest successful one,
+compares the live manifest against *that* run's artifact rather than trusting the
+live manifest alone, and only then checks the live site and this Worker against it
+— see `docs/pi-production-check.md` for why that independence matters and the full
+contract.
 
-Run the check's offline regression cases from the repository root with
-`node scripts/check-production-mcp.mjs --self-test`.
+Run each script's offline regression cases from the repository root with
+`node scripts/check-production-mcp.mjs --self-test` and
+`node scripts/pi-production-monitor.mjs --self-test` — both fully offline, no
+network or tenant access needed.

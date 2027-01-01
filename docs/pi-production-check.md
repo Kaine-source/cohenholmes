@@ -23,60 +23,111 @@ install on the Pi, and any Cloudflare-side change, is a separate, reviewed step.
 
 This is the contract the check relies on, and it stands on its own regardless of
 whether or when the Pi side is actually installed — it's produced entirely by
-`deploy.yml`, already shipping on every deploy.
+`deploy.yml` (see PR #90), already shipping on every deploy.
 
 Right after `npm run build` succeeds, and before the `Deploy` step runs, the
 workflow writes `dist/expected-content.json`:
 
 ```json
-{ "commit": "<full 40-char sha>", "title": "...", "link": "https://cohenholmes.co.uk/blog/.../" }
+{
+  "schemaVersion": 1,
+  "commit": "<full 40-char sha>",
+  "runId": "<the GitHub Actions run id that produced this>",
+  "builtAt": "<ISO-8601 timestamp>",
+  "title": "...",
+  "link": "https://cohenholmes.co.uk/blog/.../"
+}
 ```
+
+`schemaVersion` is pinned rather than assumed — a consumer built against a
+different shape should refuse outright rather than silently misread a field that
+moved or changed meaning. `scripts/check-production-mcp.mjs` exports
+`validateManifest()`, which enforces this schema exactly (and is reused by the
+Pi-side script below, so both sides of this contract are validated identically).
 
 Because Astro's build already copies `dist/` wholesale into what `wrangler pages
 deploy` publishes, this file ships to `https://cohenholmes.co.uk/expected-content.json`
-as part of the exact same job run that performs the Pages deploy — not a
-separate step, not a rebuild, the same `dist/` directory. **That ordering is the
-whole point**: the manifest can only ever reach production by riding along with a
-deploy whose own `Deploy` step succeeded. There's no other path content takes to
-get there. Fetching it from the live site and finding it present *is* the proof
-it came from a successful deployment — nothing further needs confirming against
-GitHub's own Actions history.
+as part of the exact same job run that performs the Pages deploy. **The same
+manifest is also uploaded as a GitHub Actions artifact** (name
+`expected-content-manifest`), tied to that exact run, fetchable later via
+`GET /repos/Kaine-source/cohenholmes/actions/runs/{run_id}/artifacts`.
 
-(An earlier version of this design had the Pi check out the commit named in a
-separate `deployed-commit.txt` and rebuild it locally, with a guard that cross-
-checked that SHA against the last 20 successful `deploy.yml` runs before trusting
-it. That guard was weaker than it looked: matching *some* run's head SHA doesn't
-guarantee *that specific run's* Pages deploy step actually succeeded, only that a
-run with that head commit existed. The manifest above replaces both the file and
-the guard — there's no SHA to validate and no local build to run at all.)
+### Why both a public file *and* an artifact — the stale three-way agreement
+
+An earlier version of this design trusted `dist/expected-content.json` alone: its
+mere presence on the live site, the reasoning went, is proof it rode along with a
+successful deploy, so nothing further needs checking. **Dot found the hole in
+that reasoning and reproduced it against the real check script**: a deploy can
+"succeed" at the GitHub Actions job level while the actual Pages content never
+takes effect on the edge (propagation failure, a rollback, whatever) — and in
+that case the live manifest, the live blog index, and the live MCP Worker can
+all still agree *with each other*, all three stuck on the same stale commit. A
+check that only verifies internal consistency between those three has nothing
+to catch that with, and reported healthy.
+
+The fix is independence: get the expected content from a source that doesn't
+depend on what the live site currently happens to be serving. The artifact is
+that source — it's attached to a specific, independently-identifiable workflow
+run (found via the Actions API, by asking "what's the most recent run with
+`status=success`?", never by asking the live site about itself). Comparing the
+live manifest against the artifact, rather than trusting the live manifest on
+its own, is what actually catches a stale deployment.
+
+(A version before *that* had the Pi check out the commit named in a separate
+`deployed-commit.txt` and rebuild it locally, with a guard that cross-checked
+that SHA against the last 20 successful `deploy.yml` runs. That guard had the
+same underlying weakness as the first version above: matching *some* run's head
+SHA doesn't guarantee *that specific run's* Pages deploy step succeeded, only
+that a run with that head commit existed. Both are superseded by the
+artifact-based design here.)
 
 ## What the check needs to do
 
-1. Fetch the manifest and pull out the `{title, link}` pair:
-   ```sh
-   EXPECTED_LATEST_POST="$(curl -fsS https://cohenholmes.co.uk/expected-content.json \
-     | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(JSON.stringify({title:d.title,link:d.link}))')"
-   ```
-   (`jq -c '{title,link}'` works identically if the Pi already has `jq`; the `node -e`
-   form above needs nothing beyond what the check itself already requires.)
-2. Feed that straight into the live check:
-   ```sh
-   export EXPECTED_LATEST_POST
-   node scripts/check-production-mcp.mjs
-   ```
-   Exit 0 = public blog index and the MCP Worker both agree with what's actually live.
-   Exit 1 = they don't, or either is unreachable — the printed error says which.
+Use `scripts/pi-production-monitor.mjs` as-is — it already implements all of
+this. Run it with a `GITHUB_TOKEN` (read access to Actions on this repo is
+enough) set in the environment:
 
-No `git checkout`, no `npm ci`, no `npm run build`, and no GitHub token needed for
-any of this — `check-production-mcp.mjs` itself has no dependencies, so the Pi
-only needs a copy of this one file and a working `node`. Keep that copy updated
-by pulling this repo occasionally (daily is plenty — the script's logic changes
-rarely and, unlike before, doesn't need to track the exact deployed commit at
-all); that update cadence is now fully decoupled from how often the check itself
-runs, and from whether the Pi install has happened yet at all.
+```sh
+export GITHUB_TOKEN=<token>
+node scripts/pi-production-monitor.mjs
+```
 
-Run `node scripts/check-production-mcp.mjs --self-test` any time to sanity-check the
-script itself (offline, no network) before relying on it.
+Exit 0 means all of the following independently agree: the latest successful
+deploy run's own artifact, the live `expected-content.json`, the live blog
+index, and the MCP Worker. Exit 1 means any of them don't, or any piece of
+evidence needed to even make that comparison was missing, malformed, or
+unreachable — **the check fails closed on all of these**, never falling back to
+"assume healthy":
+
+- no successful `deploy.yml` run can be found at all
+- the identified run's artifact is missing, expired, or fails to download
+- the artifact doesn't unzip to valid JSON, or the JSON fails strict validation
+- the live `expected-content.json` is unreachable, invalid, or — the case above —
+  well-formed but doesn't match the artifact
+- the live blog index or the MCP Worker don't match the artifact's `{title, link}`
+- no `GITHUB_TOKEN` is set
+
+Internally, it does this in order: ask GitHub which `deploy.yml` run on `main`
+was most recently `status=success`; fetch *that run's* `expected-content-manifest`
+artifact (a zip — the script shells out to `unzip`, present by default on
+virtually every Linux distribution including Raspberry Pi OS); validate it;
+compare it against the live `expected-content.json`; then feed the artifact's
+`{title, link}` into the same live blog/MCP check `check-production-mcp.mjs`'s
+`mcp-health` job already uses (`check()`, reused via import, not duplicated).
+
+**Caching**: the artifact is only re-fetched when the independently-selected
+"latest successful run" changes — a local cache entry is bound to the exact
+run ID it came from, and is never reused once a newer successful run exists. A
+cache entry that fails its own validation (tampered, corrupted, wrong schema
+version) is treated as broken evidence and fails closed rather than silently
+falling back to an unbound fresh fetch. Override the cache location with
+`PI_MONITOR_CACHE_PATH` if the default (a file under the OS temp directory)
+isn't suitable.
+
+Run `node scripts/pi-production-monitor.mjs --self-test` any time to sanity-check
+the logic itself — fully offline, no network, no subprocess, no real files. It
+specifically includes the stale-three-way-agreement scenario described above, so
+a regression here would be caught before it ever reached the Pi.
 
 ## Reporting a failure — reuse the existing pattern, with its own label
 
@@ -121,16 +172,20 @@ whatever runs on the Pi — a separate credential/secret decision, not made here
   leading one, specifically because it doesn't loosen protection for anyone else).
 - No cron, systemd timer, or script is installed on the Pi by this PR.
 - No live verification is currently running anywhere — see the status note at the top.
-- The check itself (steps 1-2 above) needs no `gh` token and no GitHub API access at
-  all - only the separate issue-reporting flow below does, and only for its own
-  `issues: write` calls.
+- The check itself now needs a `GITHUB_TOKEN` (Actions read access) to independently
+  select the latest successful run and fetch its artifact — this is new compared to
+  the previous (superseded) design, and is the point: that API call is exactly the
+  independent source of truth that catches a stale deployment. The separate
+  issue-reporting flow below needs its own, differently-scoped token (`issues: write`).
 
 ## Suggested schedule
 
 Short-interval polling (e.g. every 15 minutes, matching the old monitor's cadence) is
-even cheaper now than before: the check is two `curl`s and a comparison, with no
-local build in the loop at all, so there's no real cost argument against running it
-more often than that if you want tighter detection. Deploy-triggered timing would
-still need the Pi to watch this repo's deploys some other way (e.g. polling the
-Actions API for new `deploy` job successes) - worth doing later, not required for
-this to be useful from day one.
+still reasonable: the check makes a handful of GitHub API calls (list runs, list
+artifacts, and — only when the selected run changes, thanks to the SHA-bound cache —
+one artifact download) plus the same two live fetches as before. A few calls every 15
+minutes is nowhere near a normal GitHub API rate limit for an authenticated token (the
+artifact download itself is skipped entirely on a cache hit, which is the common case
+between deploys). Deploy-triggered timing would still need the Pi to watch this
+repo's deploys some other way — worth doing later, not required for this to be useful
+from day one.

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const SITE = 'https://cohenholmes.co.uk';
+export const SITE = 'https://cohenholmes.co.uk';
 const MCP = 'https://cohenholmes-blog-mcp.kaine-cohen.workers.dev/mcp';
 const PROTOCOL = '2025-03-26';
-const MANIFEST_SCHEMA_VERSION = 1;
+export const MANIFEST_SCHEMA_VERSION = 1;
 
 // The expected-content manifest is published both publicly (dist/expected-content.json,
 // served at SITE/expected-content.json) and as a GitHub Actions artifact attached to the
@@ -13,7 +13,7 @@ const MANIFEST_SCHEMA_VERSION = 1;
 // strictly as the producer does before trusting a single field. schemaVersion is pinned
 // rather than assumed, since a consumer built against an older or newer shape should
 // refuse rather than silently misread a field that moved or changed meaning.
-function validateManifest(m) {
+export function validateManifest(m) {
   assert(m && typeof m === 'object' && !Array.isArray(m), 'manifest must be a JSON object');
   assert(m.schemaVersion === MANIFEST_SCHEMA_VERSION, `manifest schemaVersion must be ${MANIFEST_SCHEMA_VERSION}, got ${JSON.stringify(m.schemaVersion)}`);
   assert(typeof m.commit === 'string' && /^[0-9a-f]{40}$/.test(m.commit), 'manifest commit must be a 40-character hex SHA');
@@ -115,7 +115,7 @@ async function getMcpLatest(fetcher = fetch) {
   return { title: post.title, link: post.link };
 }
 
-async function check(expected, fetcher = fetch) {
+export async function check(expected, fetcher = fetch) {
   const publicIndex = await fetcher(SITE + '/blog/', {
     cache: 'no-cache', signal: AbortSignal.timeout(8_000),
   });
@@ -195,6 +195,14 @@ async function selfTest() {
   console.log('Production MCP check self-test passed (JSON, SSE, stale site, wrong title/link, transport and tool errors).');
 }
 
+// Guarded so this file's exports (SITE, MANIFEST_SCHEMA_VERSION, validateManifest, check)
+// can be imported by another script - e.g. the Pi-side monitor - without also triggering
+// this CLI dispatch, which would otherwise run unconditionally on every import.
+if (import.meta.url === `file://${process.argv[1]}`) {
+await runCli();
+}
+
+async function runCli() {
 const args = process.argv.slice(2);
 const [mode, builtIndex] = args;
 if (mode === '--self-test') {
@@ -241,4 +249,5 @@ if (mode === '--self-test') {
       } else await delay(attempt * 5_000);
     }
   }
+}
 }
