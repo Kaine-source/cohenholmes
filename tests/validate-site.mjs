@@ -153,6 +153,7 @@ function checkToolPage(name, canonicalPath, { banInnerHTML = true } = {}) {
 }
 
 checkToolPage('ca-builder', '/ca-builder', { banInnerHTML: false });
+checkToolPage('ca-policy-reviewer', '/ca-policy-reviewer');
 const aiPage = checkToolPage('ai-governance-check', '/ai-governance-check');
 
 const questionCount = (aiPage.match(/\n\s*domain:'/g) || []).length;

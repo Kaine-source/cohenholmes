@@ -33,3 +33,6 @@ jobs:
         run: |
           node scripts/check-production-mcp.mjs --self-test
           node scripts/check-production-mcp.mjs --expected dist/blog/index.html
+
+      - name: Test CA Policy Set Reviewer core logic
+        run: node scripts/ca-policy-review-core.mjs --self-test
