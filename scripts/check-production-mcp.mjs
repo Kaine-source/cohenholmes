@@ -5,19 +5,28 @@ import { setTimeout as delay } from 'node:timers/promises';
 const SITE = 'https://cohenholmes.co.uk';
 const MCP = 'https://cohenholmes-blog-mcp.kaine-cohen.workers.dev/mcp';
 const PROTOCOL = '2025-03-26';
-const MANIFEST_SCHEMA_VERSION = 1;
+const MANIFEST_SCHEMA_VERSION = 2;
 
 // The expected-content manifest is published both publicly (dist/expected-content.json,
 // served at SITE/expected-content.json) and as a GitHub Actions artifact attached to the
-// exact run that produced it - whoever consumes either copy should validate it just as
-// strictly as the producer does before trusting a single field. schemaVersion is pinned
-// rather than assumed, since a consumer built against an older or newer shape should
-// refuse rather than silently misread a field that moved or changed meaning.
+// exact run and attempt that produced it - whoever consumes either copy should validate
+// it just as strictly as the producer does before trusting a single field. schemaVersion
+// is pinned rather than assumed, since a consumer built against an older or newer shape
+// should refuse rather than silently misread a field that moved or changed meaning.
+//
+// v2 added runAttempt: a workflow run can be re-run (same run id, incrementing attempt
+// number), and a consumer selecting "the latest successful deploy" needs to bind its
+// evidence to a specific attempt of a specific run, not just the run id alone - see
+// scripts/pi-production-monitor.mjs's identity check against the independently-selected
+// run. v1 manifests (no runAttempt) are deliberately rejected outright, not upgraded in
+// place: this field is new but mandatory, so a consumer that only checked schemaVersion
+// without it would have nothing to bind against.
 function validateManifest(m) {
   assert(m && typeof m === 'object' && !Array.isArray(m), 'manifest must be a JSON object');
   assert(m.schemaVersion === MANIFEST_SCHEMA_VERSION, `manifest schemaVersion must be ${MANIFEST_SCHEMA_VERSION}, got ${JSON.stringify(m.schemaVersion)}`);
   assert(typeof m.commit === 'string' && /^[0-9a-f]{40}$/.test(m.commit), 'manifest commit must be a 40-character hex SHA');
   assert(typeof m.runId === 'string' && m.runId.length > 0, 'manifest runId must be a non-empty string');
+  assert(typeof m.runAttempt === 'string' && /^[1-9][0-9]*$/.test(m.runAttempt), 'manifest runAttempt must be a positive integer string');
   assert(typeof m.builtAt === 'string' && !Number.isNaN(Date.parse(m.builtAt)), 'manifest builtAt must be a valid ISO-8601 timestamp');
   assert(typeof m.title === 'string' && m.title.length > 0, 'manifest title must be a non-empty string');
   assert(typeof m.link === 'string' && m.link.startsWith(SITE + '/'), `manifest link must be an absolute URL under ${SITE}`);
@@ -131,6 +140,7 @@ function testValidateManifest() {
     schemaVersion: MANIFEST_SCHEMA_VERSION,
     commit: 'a'.repeat(40),
     runId: '123456',
+    runAttempt: '1',
     builtAt: new Date().toISOString(),
     title: 'A post',
     link: SITE + '/blog/a-post/',
@@ -138,12 +148,17 @@ function testValidateManifest() {
   validateManifest(valid); // must not throw
 
   const breaks = {
-    'schemaVersion must be 1': { ...valid, schemaVersion: 2 },
-    'schemaVersion must be 1 when missing': (() => { const { schemaVersion, ...rest } = valid; return rest; })(),
+    'schemaVersion must be 2': { ...valid, schemaVersion: 1 },
+    'schemaVersion must be 2 when missing': (() => { const { schemaVersion, ...rest } = valid; return rest; })(),
     'commit must be 40 hex chars': { ...valid, commit: 'not-a-sha' },
     'commit must be 40 hex chars when short': { ...valid, commit: 'abc123' },
     'runId must be non-empty': { ...valid, runId: '' },
     'runId must be a string': { ...valid, runId: 123456 },
+    'runAttempt must be a positive integer string': { ...valid, runAttempt: '0' },
+    'runAttempt must not be negative': { ...valid, runAttempt: '-1' },
+    'runAttempt must not have leading zeros': { ...valid, runAttempt: '01' },
+    'runAttempt must be a string, not a number': { ...valid, runAttempt: 1 },
+    'runAttempt must be present': (() => { const { runAttempt, ...rest } = valid; return rest; })(),
     'builtAt must be a valid date': { ...valid, builtAt: 'not-a-date' },
     'title must be non-empty': { ...valid, title: '' },
     'link must be under SITE': { ...valid, link: 'https://evil.example/blog/a-post/' },
@@ -208,14 +223,17 @@ if (mode === '--self-test') {
     const manifestPath = args[manifestFlag + 1];
     const commitFlag = args.indexOf('--commit');
     const runIdFlag = args.indexOf('--run-id');
+    const runAttemptFlag = args.indexOf('--run-attempt');
     const commit = commitFlag !== -1 ? args[commitFlag + 1] : null;
     const runId = runIdFlag !== -1 ? args[runIdFlag + 1] : null;
+    const runAttempt = runAttemptFlag !== -1 ? args[runAttemptFlag + 1] : null;
     assert(manifestPath, '--write-manifest needs a path');
-    assert(commit && runId, '--write-manifest also needs --commit <sha> and --run-id <id>');
+    assert(commit && runId && runAttempt, '--write-manifest also needs --commit <sha>, --run-id <id> and --run-attempt <n>');
     const manifest = validateManifest({
       schemaVersion: MANIFEST_SCHEMA_VERSION,
       commit,
       runId,
+      runAttempt,
       builtAt: new Date().toISOString(),
       ...latest,
     });
