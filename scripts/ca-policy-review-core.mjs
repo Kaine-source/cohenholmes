@@ -20,6 +20,35 @@ const MAX_INPUT_CHARS = 5_000_000;
 const MAX_POLICIES = 2000;
 const MAX_POLICIES_FOR_OVERLAP = 300;
 
+// Microsoft's four built-in authentication strengths have fixed, well-known ids across
+// every tenant. The three here are each MFA-or-stronger by definition - recognising them
+// is safe. Anything else (a custom strength, or an id Microsoft adds later that we don't
+// know about) could require a single factor or ten - its real definition lives in a
+// separate Graph resource (authenticationStrengthPolicies) that isn't in this export, so
+// it's never assumed to satisfy MFA. See "unknown" handling below.
+const AUTH_STRENGTH_NAMES = {
+  '00000000-0000-0000-0000-000000000002': 'Multifactor authentication',
+  '00000000-0000-0000-0000-000000000003': 'Passwordless MFA',
+  '00000000-0000-0000-0000-000000000004': 'Phishing-resistant MFA',
+};
+
+// grantControls.authenticationStrength carries an id two different ways depending on
+// where the JSON came from: a live Graph GET expands it to an object ({ id, displayName,
+// ... }); the CA Builder tool on this site (and any hand-written POST/PATCH body) instead
+// writes the Graph "bind" form, authenticationStrength@odata.bind, a URL ending in the id.
+function extractAuthStrengthId(grant) {
+  if (!grant) return null;
+  if (grant.authenticationStrength && typeof grant.authenticationStrength === 'object') {
+    return grant.authenticationStrength.id || null;
+  }
+  const bind = grant['authenticationStrength@odata.bind'];
+  if (typeof bind === 'string' && bind) {
+    const segments = bind.split('/');
+    return segments[segments.length - 1] || null;
+  }
+  return null;
+}
+
 function normArr(x) {
   if (Array.isArray(x)) return x;
   if (x === null || x === undefined) return [];
@@ -70,6 +99,7 @@ function normalisePolicy(raw, index) {
     hasDeviceFilter: !!(devices.deviceFilter && devices.deviceFilter.rule),
     grantOperator: grant.operator || null,
     grantControls: normArr(grant.builtInControls),
+    authStrengthId: extractAuthStrengthId(grant),
     hasSessionControls: !!(raw.sessionControls && Object.keys(raw.sessionControls).length),
     looksIncomplete: !looksLikePolicy(raw),
   };
@@ -137,21 +167,42 @@ function includesAllUsers(p) { return p.includeUsers.includes('All'); }
 function includesAllApps(p) { return p.includeApps.includes('All'); }
 function isBlock(p) { return p.grantControls.includes('block'); }
 
+function hasRecognizedAuthStrength(p) { return p.authStrengthId !== null && p.authStrengthId in AUTH_STRENGTH_NAMES; }
+function hasUnrecognizedAuthStrength(p) { return p.authStrengthId !== null && !(p.authStrengthId in AUTH_STRENGTH_NAMES); }
+
+// The full set of distinct things this policy's grant side could be satisfied by -
+// builtInControls plus authenticationStrength (recognised or not, as its own token),
+// since Graph can combine either kind under the same operator. Used to work out
+// whether any one of them is actually guaranteed (see isHardControl below) and
+// whether a policy is a no-op (nothing in this list and no session controls).
+function allControlTokens(p) {
+  const tokens = [...p.grantControls];
+  if (p.authStrengthId) tokens.push('authStrength');
+  return tokens;
+}
+
 // A control is only a *guarantee* if there's no OR-alternative that lets someone in
 // without it. A single control (any operator) is a guarantee; multiple controls under
 // AND are each a guarantee; multiple controls under OR are alternatives - satisfying
-// any one of them is enough, so none of them individually is guaranteed.
+// any one of them is enough, so none of them individually is guaranteed. `control` is
+// either a builtInControls value, or the literal 'authStrength' sentinel meaning "a
+// *recognised* strong authentication strength" - an unrecognised one never counts as
+// a guarantee of anything, since its real requirement isn't in this export.
 function isHardControl(p, control) {
-  if (!p.grantControls.includes(control)) return false;
-  if (p.grantControls.length === 1) return true;
+  const tokens = allControlTokens(p);
+  const has = control === 'authStrength' ? tokens.includes('authStrength') && hasRecognizedAuthStrength(p) : tokens.includes(control);
+  if (!has) return false;
+  if (tokens.length === 1) return true;
   return p.grantOperator === 'AND';
 }
 function isSoftControl(p, control) {
-  return p.grantControls.includes(control) && p.grantControls.length > 1 && p.grantOperator !== 'AND';
+  const tokens = allControlTokens(p);
+  const has = control === 'authStrength' ? tokens.includes('authStrength') && hasRecognizedAuthStrength(p) : tokens.includes(control);
+  return has && tokens.length > 1 && p.grantOperator !== 'AND';
 }
 
-function requiresMfaHard(p) { return isHardControl(p, 'mfa'); }
-function requiresMfaSoft(p) { return isSoftControl(p, 'mfa'); }
+function requiresMfaHard(p) { return isHardControl(p, 'mfa') || isHardControl(p, 'authStrength'); }
+function requiresMfaSoft(p) { return isSoftControl(p, 'mfa') || isSoftControl(p, 'authStrength'); }
 function requiresDeviceHard(p) { return isHardControl(p, 'compliantDevice') || isHardControl(p, 'domainJoinedDevice'); }
 function requiresAppAssuranceHard(p) { return isHardControl(p, 'compliantApplication') || isHardControl(p, 'approvedApplication'); }
 function targetsRoles(p) { return p.includeRoles.length > 0; }
@@ -231,13 +282,22 @@ function appsOverlap(a, b) {
 
 function controlSummary(p) {
   if (isBlock(p)) return 'block';
-  if (p.grantControls.length) return p.grantControls.join(p.grantOperator === 'AND' ? ' + ' : ' or ');
+  const parts = [...p.grantControls];
+  if (p.authStrengthId) {
+    parts.push(
+      hasRecognizedAuthStrength(p)
+        ? `authentication strength (${AUTH_STRENGTH_NAMES[p.authStrengthId]})`
+        : `authentication strength (unrecognised id ${p.authStrengthId})`,
+    );
+  }
+  if (parts.length) return parts.join(p.grantOperator === 'AND' ? ' + ' : ' or ');
   if (p.hasSessionControls) return 'session controls only, no grant requirement';
   return 'no grant or session controls';
 }
 
 function sameControls(a, b) {
   if (a.grantOperator !== b.grantOperator) return false;
+  if (a.authStrengthId !== b.authStrengthId) return false;
   return sortedEqual(a.grantControls, b.grantControls);
 }
 
@@ -347,7 +407,7 @@ function analyse(policies) {
     .filter((p) => isBlock(p) && includesAllUsers(p) && includesAllApps(p))
     .map((p) => ({ name: p.name, excludeUsers: p.excludeUsers, excludeGroups: p.excludeGroups, narrowing: scopeNarrowingNotes(p) }));
 
-  const noOps = enabled.filter((p) => p.grantControls.length === 0 && !p.hasSessionControls).map((p) => p.name);
+  const noOps = enabled.filter((p) => allControlTokens(p).length === 0 && !p.hasSessionControls).map((p) => p.name);
 
   // --- Overlaps (capped for very large sets) ---
   const overlaps = [];
@@ -396,8 +456,16 @@ function analyse(policies) {
   const repeatedExclusions = [...exclusionCounts.entries()].filter(([, n]) => n > 1).sort((x, y) => y[1] - x[1]);
 
   const dataWarnings = policies
-    .filter((p) => p.grantControls.length === 0 && !p.hasSessionControls && p.state !== 'enabled')
+    .filter((p) => allControlTokens(p).length === 0 && !p.hasSessionControls && p.state !== 'enabled')
     .map((p) => `"${p.name}" (${p.state}) has no grantControls or sessionControls in the pasted JSON \u2014 either it genuinely does nothing, or the export was sanitised more heavily than expected.`);
+
+  // --- Authentication strength this tool doesn't recognise ---
+  const unknownStrengthPolicies = enabled.filter(hasUnrecognizedAuthStrength);
+  for (const p of unknownStrengthPolicies) {
+    caveats.push(
+      `"${p.name}" uses an authentication strength this tool doesn\u2019t recognise (id ${p.authStrengthId}) \u2014 a custom strength\u2019s real definition lives in a separate Graph resource (authenticationStrengthPolicies) that isn\u2019t in this export, so it could require anything from a single factor to phishing-resistant MFA. Excluded from the MFA/device checks above until you confirm by hand what it actually requires.`,
+    );
+  }
 
   return {
     counts: { total: policies.length, enabled: enabled.length, reportOnly: reportOnly.length, disabled: disabled.length },
@@ -454,6 +522,65 @@ function selfTest() {
     const { policies } = parseInput(JSON.stringify([p]));
     const r = analyse(policies);
     check(!r.gaps.some((g) => /MFA for all users/.test(g)), 'AND-combined mfa+compliantDevice is a hard MFA guarantee and should satisfy the baseline');
+  }
+
+  // --- Authentication strength: recognised, alone (hard MFA-equivalent) ---
+  // Shaped exactly as the CA Builder tool (/ca-builder) emits it: no builtInControls,
+  // authenticationStrength@odata.bind pointing at a built-in strength id. This is the
+  // realistic "built a policy with the Builder, pasted its JSON into the Reviewer" case.
+  {
+    const p = basePolicy({
+      grantControls: { operator: 'OR', 'authenticationStrength@odata.bind': 'https://graph.microsoft.com/v1.0/policies/authenticationStrengthPolicies/00000000-0000-0000-0000-000000000002' },
+    });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(!r.gaps.some((g) => /MFA for all users/.test(g)), 'a recognised built-in authentication strength (Builder @odata.bind shape) must satisfy the all-users-MFA baseline');
+    check(!r.noOps.includes(p.displayName), 'a policy whose only grant control is a recognised authentication strength must not be reported as a no-op');
+  }
+
+  // --- Authentication strength: recognised, combined with another control under OR (soft) ---
+  // Also Builder-shaped: phishing-resistant MFA as an alternative to compliantDevice.
+  {
+    const p = basePolicy({
+      grantControls: {
+        operator: 'OR',
+        builtInControls: ['compliantDevice'],
+        'authenticationStrength@odata.bind': 'https://graph.microsoft.com/v1.0/policies/authenticationStrengthPolicies/00000000-0000-0000-0000-000000000004',
+      },
+    });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(
+      r.caveats.some((c) => /alternative/i.test(c)) || r.gaps.some((g) => /optional/i.test(g)),
+      'a recognised authentication strength OR-combined with another control must not be treated as a hard MFA guarantee',
+    );
+  }
+
+  // --- Authentication strength: recognised, expanded read-shape (live Graph GET) ---
+  {
+    const p = basePolicy({ grantControls: { operator: 'OR', authenticationStrength: { id: '00000000-0000-0000-0000-000000000003', displayName: 'Passwordless MFA' } } });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(!r.gaps.some((g) => /MFA for all users/.test(g)), 'a recognised authentication strength in the expanded read-shape must also satisfy the all-users-MFA baseline');
+  }
+
+  // --- Authentication strength: unrecognised/custom id must be reported as unknown, not miscounted ---
+  {
+    const p = basePolicy({ grantControls: { operator: 'OR', authenticationStrength: { id: 'custom-strength-guid', displayName: 'Finance custom strength' } } });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(r.caveats.some((c) => /doesn.t recognise/.test(c) && /custom-strength-guid/.test(c)), 'an unrecognised authentication strength must be explicitly reported as unknown');
+    check(!r.noOps.includes(p.displayName), 'a policy using an unrecognised authentication strength must not be reported as a no-op either - it has a grant control, just an unknown one');
+    check(r.gaps.some((g) => /MFA for all users/.test(g)), 'an unrecognised strength must not be silently counted toward the MFA baseline - the gap should still show, explained by the caveat above');
+  }
+
+  // --- Redundancy must not be claimed across two different authentication strengths ---
+  {
+    const a = basePolicy({ id: 'a', displayName: 'A', grantControls: { operator: 'OR', authenticationStrength: { id: '00000000-0000-0000-0000-000000000002' } } });
+    const b = basePolicy({ id: 'b', displayName: 'B', grantControls: { operator: 'OR', authenticationStrength: { id: '00000000-0000-0000-0000-000000000004' } } });
+    const { policies } = parseInput(JSON.stringify([a, b]));
+    const r = analyse(policies);
+    check(!r.overlaps.some((o) => o.kind === 'redundant' || o.kind === 'redundant-block'), 'two policies requiring different authentication strengths must not be called redundant just because builtInControls is empty on both');
   }
 
   // --- Exclusions caveat ---
@@ -612,5 +739,5 @@ function selfTest() {
 
 if (typeof process !== 'undefined' && process.argv && process.argv.includes('--self-test')) {
   selfTest();
-  console.log('CA policy reviewer self-test passed (MFA strength, identity/app exclusions, scope narrowing, narrow-scope legacy-auth coverage, legacy auth completeness, pagination, malformed exports, redundancy, input limits).');
+  console.log('CA policy reviewer self-test passed (MFA strength, authentication strength (recognised + unknown, both JSON shapes), identity/app exclusions, scope narrowing, narrow-scope legacy-auth coverage, legacy auth completeness, pagination, malformed exports, redundancy, input limits).');
 }
