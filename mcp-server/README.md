@@ -71,12 +71,27 @@ in `wrangler.toml`, not passed at deploy time.
 
 ## Production health check
 
-After a successful Pages production deploy, the GitHub Actions workflow compares the
-newest post built by Astro with both the live blog index and the public Worker's
-`get_latest_post` MCP response. The independent index comparison catches cases
-where the RSS-backed Worker is stale even though Pages is live. The check needs no
-Cloudflare credentials, reports failures in the Actions run, and does not roll
-back the site. The Worker is still deployed separately.
+`scripts/check-production-mcp.mjs` (repo root) compares the newest post built by
+Astro with both the live blog index and this Worker's `get_latest_post` MCP
+response — catching cases where the RSS-backed Worker is stale even though Pages
+is live. It needs no Cloudflare credentials and never rolls back the site.
 
-Run the check's offline regression cases from the repository root with
-`node scripts/check-production-mcp.mjs --self-test`.
+GitHub Actions can't run it directly — a GitHub-hosted runner fetching the production
+domain gets a 403 — so it's planned to move to the Pi monitoring setup instead (see
+`docs/pi-production-check.md` at the repo root for the full handoff and the
+reasoning). **That Pi-side check is not installed or running yet;** until it is,
+nothing automated compares the live site or MCP Worker against what's actually
+deployed. The deploy workflow publishes a versioned `expected-content.json` manifest
+(`{schemaVersion, commit, runId, builtAt, title, link}`) both alongside the site and
+as a GitHub Actions artifact on every deploy. `scripts/pi-production-monitor.mjs`
+(also not yet installed on the Pi) is the script meant to consume it: it
+independently asks GitHub which deploy was actually the latest successful one,
+compares the live manifest against *that* run's artifact rather than trusting the
+live manifest alone, and only then checks the live site and this Worker against it
+— see `docs/pi-production-check.md` for why that independence matters and the full
+contract.
+
+Run each script's offline regression cases from the repository root with
+`node scripts/check-production-mcp.mjs --self-test` and
+`node scripts/pi-production-monitor.mjs --self-test` — both fully offline, no
+network or tenant access needed.

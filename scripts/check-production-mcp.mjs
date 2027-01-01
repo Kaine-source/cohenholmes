@@ -1,10 +1,37 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const SITE = 'https://cohenholmes.co.uk';
+export const SITE = 'https://cohenholmes.co.uk';
 const MCP = 'https://cohenholmes-blog-mcp.kaine-cohen.workers.dev/mcp';
 const PROTOCOL = '2025-03-26';
+export const MANIFEST_SCHEMA_VERSION = 2;
+
+// The expected-content manifest is published both publicly (dist/expected-content.json,
+// served at SITE/expected-content.json) and as a GitHub Actions artifact attached to the
+// exact run and attempt that produced it - whoever consumes either copy should validate
+// it just as strictly as the producer does before trusting a single field. schemaVersion
+// is pinned rather than assumed, since a consumer built against an older or newer shape
+// should refuse rather than silently misread a field that moved or changed meaning.
+//
+// v2 added runAttempt: a workflow run can be re-run (same run id, incrementing attempt
+// number), and a consumer selecting "the latest successful deploy" needs to bind its
+// evidence to a specific attempt of a specific run, not just the run id alone - see
+// scripts/pi-production-monitor.mjs's identity check against the independently-selected
+// run. v1 manifests (no runAttempt) are deliberately rejected outright, not upgraded in
+// place: this field is new but mandatory, so a consumer that only checked schemaVersion
+// without it would have nothing to bind against.
+export function validateManifest(m) {
+  assert(m && typeof m === 'object' && !Array.isArray(m), 'manifest must be a JSON object');
+  assert(m.schemaVersion === MANIFEST_SCHEMA_VERSION, `manifest schemaVersion must be ${MANIFEST_SCHEMA_VERSION}, got ${JSON.stringify(m.schemaVersion)}`);
+  assert(typeof m.commit === 'string' && /^[0-9a-f]{40}$/.test(m.commit), 'manifest commit must be a 40-character hex SHA');
+  assert(typeof m.runId === 'string' && m.runId.length > 0, 'manifest runId must be a non-empty string');
+  assert(typeof m.runAttempt === 'string' && /^[1-9][0-9]*$/.test(m.runAttempt), 'manifest runAttempt must be a positive integer string');
+  assert(typeof m.builtAt === 'string' && !Number.isNaN(Date.parse(m.builtAt)), 'manifest builtAt must be a valid ISO-8601 timestamp');
+  assert(typeof m.title === 'string' && m.title.length > 0, 'manifest title must be a non-empty string');
+  assert(typeof m.link === 'string' && m.link.startsWith(SITE + '/'), `manifest link must be an absolute URL under ${SITE}`);
+  return m;
+}
 
 function latestFromIndex(html) {
   // The Astro blog index renders published posts in descending date order.
@@ -97,7 +124,7 @@ async function getMcpLatest(fetcher = fetch) {
   return { title: post.title, link: post.link };
 }
 
-async function check(expected, fetcher = fetch) {
+export async function check(expected, fetcher = fetch) {
   const publicIndex = await fetcher(SITE + '/blog/', {
     cache: 'no-cache', signal: AbortSignal.timeout(8_000),
   });
@@ -108,7 +135,43 @@ async function check(expected, fetcher = fetch) {
   assert.deepEqual(mcpLatest, expected, 'MCP is reachable but returned the wrong latest title or URL: expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(mcpLatest));
 }
 
+function testValidateManifest() {
+  const valid = {
+    schemaVersion: MANIFEST_SCHEMA_VERSION,
+    commit: 'a'.repeat(40),
+    runId: '123456',
+    runAttempt: '1',
+    builtAt: new Date().toISOString(),
+    title: 'A post',
+    link: SITE + '/blog/a-post/',
+  };
+  validateManifest(valid); // must not throw
+
+  const breaks = {
+    'schemaVersion must be 2': { ...valid, schemaVersion: 1 },
+    'schemaVersion must be 2 when missing': (() => { const { schemaVersion, ...rest } = valid; return rest; })(),
+    'commit must be 40 hex chars': { ...valid, commit: 'not-a-sha' },
+    'commit must be 40 hex chars when short': { ...valid, commit: 'abc123' },
+    'runId must be non-empty': { ...valid, runId: '' },
+    'runId must be a string': { ...valid, runId: 123456 },
+    'runAttempt must be a positive integer string': { ...valid, runAttempt: '0' },
+    'runAttempt must not be negative': { ...valid, runAttempt: '-1' },
+    'runAttempt must not have leading zeros': { ...valid, runAttempt: '01' },
+    'runAttempt must be a string, not a number': { ...valid, runAttempt: 1 },
+    'runAttempt must be present': (() => { const { runAttempt, ...rest } = valid; return rest; })(),
+    'builtAt must be a valid date': { ...valid, builtAt: 'not-a-date' },
+    'title must be non-empty': { ...valid, title: '' },
+    'link must be under SITE': { ...valid, link: 'https://evil.example/blog/a-post/' },
+  };
+  for (const [label, broken] of Object.entries(breaks)) {
+    assert.throws(() => validateManifest(broken), undefined, 'validateManifest should reject: ' + label);
+  }
+  assert.throws(() => validateManifest(null), /must be a JSON object/);
+  assert.throws(() => validateManifest([valid]), /must be a JSON object/);
+}
+
 async function selfTest() {
+  testValidateManifest();
   const template = (slug, title) => '<a class="title-link" href="/blog/' + slug + '/" data-astro-cid-example><span>date</span><h2>' + title + '</h2></a>';
   const index = template('new', 'A &amp; B&#39;s') + template('old', 'Older');
   const expected = { link: SITE + '/blog/new/', title: "A & B's" };
@@ -147,11 +210,44 @@ async function selfTest() {
   console.log('Production MCP check self-test passed (JSON, SSE, stale site, wrong title/link, transport and tool errors).');
 }
 
-const [mode, builtIndex] = process.argv.slice(2);
+// Guarded so this file's exports (SITE, MANIFEST_SCHEMA_VERSION, validateManifest, check)
+// can be imported by another script - e.g. the Pi-side monitor - without also triggering
+// this CLI dispatch, which would otherwise run unconditionally on every import.
+if (import.meta.url === `file://${process.argv[1]}`) {
+await runCli();
+}
+
+async function runCli() {
+const args = process.argv.slice(2);
+const [mode, builtIndex] = args;
 if (mode === '--self-test') {
   await selfTest();
 } else if (mode === '--expected') {
-  const expected = JSON.stringify(latestFromIndex(readFileSync(builtIndex, 'utf8')));
+  const latest = latestFromIndex(readFileSync(builtIndex, 'utf8'));
+  const expected = JSON.stringify(latest);
+
+  const manifestFlag = args.indexOf('--write-manifest');
+  if (manifestFlag !== -1) {
+    const manifestPath = args[manifestFlag + 1];
+    const commitFlag = args.indexOf('--commit');
+    const runIdFlag = args.indexOf('--run-id');
+    const runAttemptFlag = args.indexOf('--run-attempt');
+    const commit = commitFlag !== -1 ? args[commitFlag + 1] : null;
+    const runId = runIdFlag !== -1 ? args[runIdFlag + 1] : null;
+    const runAttempt = runAttemptFlag !== -1 ? args[runAttemptFlag + 1] : null;
+    assert(manifestPath, '--write-manifest needs a path');
+    assert(commit && runId && runAttempt, '--write-manifest also needs --commit <sha>, --run-id <id> and --run-attempt <n>');
+    const manifest = validateManifest({
+      schemaVersion: MANIFEST_SCHEMA_VERSION,
+      commit,
+      runId,
+      runAttempt,
+      builtAt: new Date().toISOString(),
+      ...latest,
+    });
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  }
+
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'latest=' + expected + '\n');
   else console.log(expected);
 } else {
@@ -171,4 +267,5 @@ if (mode === '--self-test') {
       } else await delay(attempt * 5_000);
     }
   }
+}
 }

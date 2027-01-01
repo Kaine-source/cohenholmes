@@ -24,17 +24,43 @@ jobs:
       - name: Build
         run: npm run build
 
+      # No continue-on-error on this or the artifact-upload step below, deliberately,
+      # and deliberately both BEFORE Deploy: if the manifest can't be generated, fails
+      # its own strict validation, or can't be uploaded as an artifact, the job must
+      # fail *before* the site itself updates - never after. Putting Deploy last means
+      # a job that reports success is always one where the artifact a consumer will
+      # trust already exists; putting it last also means an artifact-upload hiccup can
+      # never leave a newer, already-live site with no corresponding evidence trail for
+      # a consumer to find (which would otherwise look exactly like "nothing changed").
+      - name: Write expected-content manifest
+        id: expected
+        run: node scripts/check-production-mcp.mjs --expected dist/blog/index.html --write-manifest dist/expected-content.json --commit ${{ github.sha }} --run-id ${{ github.run_id }} --run-attempt ${{ github.run_attempt }}
+
+      # Independently fetchable via the Actions API (GET .../actions/runs/{run_id}/artifacts),
+      # tied to this exact run and attempt - a consumer can select "the latest successful
+      # deploy" by its own independent means and pull its manifest from here, rather than
+      # trusting whatever dist/expected-content.json the live site happens to be serving.
+      #
+      # The name is attempt-qualified (...-attempt-N) deliberately: if this run is ever
+      # re-run (in full, or as a "re-run failed jobs" that reruns this job too), GitHub's
+      # list-artifacts-for-a-run API returns artifacts from every attempt of that run
+      # together, with no documented, reliable ordering. A bare "find the artifact named
+      # expected-content-manifest" could silently pick either attempt's artifact. Baking
+      # the attempt number into the name itself makes the lookup an exact match, not a
+      # "most likely" guess.
+      - name: Upload expected-content manifest artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: expected-content-manifest-attempt-${{ github.run_attempt }}
+          path: dist/expected-content.json
+          retention-days: 90
+
       - name: Deploy
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy
-
-      - name: Record latest post from the deployed build
-        id: expected
-        continue-on-error: true
-        run: node scripts/check-production-mcp.mjs --expected dist/blog/index.html
 
   mcp-health:
     name: Check public blog MCP
