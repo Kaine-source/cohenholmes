@@ -31,7 +31,8 @@ recovery details are kept in the private ops notes, not in this repo.
 
 SPF is already at `-all` (hardfail). DKIM uses two selectors so a key can be
 rotated without downtime. DMARC is at monitoring only — the staged path to
-enforcement is in the `/mail-auth` tool and the 16 Sept cloud routine.
+enforcement is tracked via the 16 Sept cloud routine. (The `/mail-auth` builder
+that used to describe this path has been retired; see `README.md`.)
 
 ## Not present (by design)
 

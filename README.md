@@ -15,9 +15,10 @@ src/
   pages/
     index.astro              homepage
     404.astro                custom not-found page
+    about.astro              about page
     ca-builder.astro         interactive Conditional Access Policy Builder
     ai-governance-check.astro  AI governance readiness check
-    mail-auth.astro          SPF/DKIM/DMARC builder
+    mcp.astro                explainer for the read-only blog MCP server
     blog/
       index.astro            blog listing
       [slug].astro           individual post
@@ -38,14 +39,17 @@ docs/                           delivery-log.md — how work runs + what's in fl
 backup-*/                       previous homepage versions
 ```
 
-The three tool pages (`ca-builder`, `ai-governance-check`, `mail-auth`) are ordinary Astro
-pages using `BaseLayout`, same as the rest of the site — but each carries a hash-locked
-CSP (`script-src 'sha256-...'`) tied to its own inline `<script is:inline>` block. That
+The two tool pages (`ca-builder`, `ai-governance-check`) are ordinary Astro pages using
+`BaseLayout`, same as the rest of the site — but each carries a hash-locked CSP
+(`script-src 'sha256-...'`) tied to its own inline `<script is:inline>` block. That
 script's exact text must never change (not even whitespace) without recomputing and
 updating the matching hash in the page's own CSP `<meta>` tag, or the policy breaks.
-`node tests/validate-site.mjs` checks this self-consistency for all three tool pages —
-run manually against a local build, and automatically in the `validate` GitHub Actions
+`node tests/validate-site.mjs` checks this self-consistency for every such page — run
+manually against a local build, and automatically in the `validate` GitHub Actions
 workflow on every pull request. It is not part of `npm run build` itself.
+
+A third tool, the SPF/DKIM/DMARC builder formerly at `/mail-auth`, was retired — its
+source is kept on the `archive/mail-auth-tool` branch for reference, not on `main`.
 
 Blog posts used to sync from Medium via a Pages Function; that dependency has been dropped.
 The blog is now native: content lives in `src/content/blog/` and renders at `/blog`.
