@@ -26,6 +26,9 @@ jobs:
       - name: Validate routes, privacy, CSP and scoring
         run: node tests/validate-site.mjs
 
+      - name: Check CA Builder browser presets in Chrome
+        run: node tests/ca-browser-presets.mjs
+
       - name: Test production MCP health check
         run: |
           node scripts/check-production-mcp.mjs --self-test
