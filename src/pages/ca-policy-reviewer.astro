@@ -1,5 +1,19 @@
 ---
+import { readFileSync } from 'node:fs';
 import BaseLayout from '../layouts/BaseLayout.astro';
+
+// The analysis logic and its regression tests live in one shared file
+// (scripts/ca-policy-review-core.mjs, run standalone via --self-test) so the report
+// this page ships is provably the same logic the tests exercised - no separate copy to
+// drift out of sync. The DOM-wiring half (scripts/ca-policy-review-ui.mjs) is spliced
+// in alongside it. Both files have no import/export statements, so the result is valid
+// as a single classic inline script - required for this page's hash-locked CSP.
+// Paths are relative to the repo root, same assumption the rest of the build already
+// makes (npm run build / CI always run from there) - import.meta.url isn't usable
+// here since Astro relocates this file's compiled output during the build.
+const coreSource = readFileSync('scripts/ca-policy-review-core.mjs', 'utf8');
+const uiSource = readFileSync('scripts/ca-policy-review-ui.mjs', 'utf8');
+const pageScript = coreSource + '\n' + uiSource;
 ---
 <BaseLayout
   title="Conditional Access Policy Set Reviewer — CohenHolmes"
@@ -9,7 +23,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   ogDescription="Paste a sanitised Graph conditionalAccessPolicy export, get a report on overlaps, exclusions and coverage gaps — nothing is uploaded, nothing connects to a tenant."
   wide
 >
-  <meta slot="head" http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'sha256-WlTcrIxWpmDNxfbOaINiOH6ohUwkFohR7KaaUik9las='; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta slot="head" http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'sha256-k1z+qIsF1XzH01+9s/kkreb3SsjTl6s5+oHUPvq/gFA='; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 
   <header>
     <h1>Conditional Access Policy Set Reviewer</h1>
@@ -54,399 +68,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   <section id="output" class="output" hidden></section>
 
-  <script is:inline>
-    function normArr(x) {
-      if (Array.isArray(x)) return x;
-      if (x === null || x === undefined) return [];
-      return [x];
-    }
-
-    function normalisePolicy(raw, index) {
-      const conditions = raw.conditions || {};
-      const users = conditions.users || {};
-      const apps = conditions.applications || {};
-      const grant = raw.grantControls || {};
-      return {
-        id: raw.id || `(no id, item ${index + 1})`,
-        name: raw.displayName || `(untitled policy, item ${index + 1})`,
-        state: raw.state || 'unknown',
-        includeUsers: normArr(users.includeUsers),
-        excludeUsers: normArr(users.excludeUsers),
-        includeGroups: normArr(users.includeGroups),
-        excludeGroups: normArr(users.excludeGroups),
-        includeRoles: normArr(users.includeRoles),
-        excludeRoles: normArr(users.excludeRoles),
-        includeGuests: normArr(users.includeGuestsOrExternalUsers),
-        excludeGuests: normArr(users.excludeGuestsOrExternalUsers),
-        includeApps: normArr(apps.includeApplications),
-        excludeApps: normArr(apps.excludeApplications),
-        clientAppTypes: normArr(conditions.clientAppTypes),
-        signInRisk: normArr(conditions.signInRiskLevels),
-        userRisk: normArr(conditions.userRiskLevels),
-        grantOperator: grant.operator || null,
-        grantControls: normArr(grant.builtInControls),
-        hasSessionControls: !!(raw.sessionControls && Object.keys(raw.sessionControls).length),
-        raw,
-      };
-    }
-
-    function parseInput(text) {
-      let data;
-      try {
-        data = JSON.parse(text);
-      } catch (e) {
-        throw new Error('That isn\u2019t valid JSON \u2014 ' + e.message);
-      }
-      let list;
-      if (Array.isArray(data)) list = data;
-      else if (data && Array.isArray(data.value)) list = data.value;
-      else if (data && typeof data === 'object') list = [data];
-      else throw new Error('Expected a policy object, a bare array of policies, or a { "value": [...] } response.');
-      if (list.length === 0) throw new Error('No policies found in the pasted JSON.');
-      return list.map(normalisePolicy);
-    }
-
-    function includesAllUsers(p) { return p.includeUsers.includes('All'); }
-    function includesAllApps(p) { return p.includeApps.includes('All'); }
-    function isBlock(p) { return p.grantControls.includes('block'); }
-    function requiresMfa(p) { return p.grantControls.includes('mfa'); }
-    function requiresDevice(p) { return p.grantControls.some((c) => c === 'compliantDevice' || c === 'domainJoinedDevice'); }
-    function requiresAppAssurance(p) { return p.grantControls.some((c) => c === 'compliantApplication' || c === 'approvedApplication'); }
-    function blocksLegacyAuth(p) {
-      return isBlock(p) && p.clientAppTypes.some((t) => t === 'exchangeActiveSync' || t === 'other');
-    }
-    function targetsRoles(p) { return p.includeRoles.length > 0; }
-
-    function setOverlaps(a, b) { return a.some((v) => b.includes(v)); }
-    function usersOverlap(a, b) {
-      if (includesAllUsers(a) || includesAllUsers(b)) return true;
-      return setOverlaps(a.includeUsers, b.includeUsers) || setOverlaps(a.includeGroups, b.includeGroups) || setOverlaps(a.includeRoles, b.includeRoles);
-    }
-    function appsOverlap(a, b) {
-      if (includesAllApps(a) || includesAllApps(b)) return true;
-      return setOverlaps(a.includeApps, b.includeApps);
-    }
-
-    function controlSummary(p) {
-      if (isBlock(p)) return 'block';
-      if (p.grantControls.length) return p.grantControls.join(' + ') + (p.grantOperator === 'OR' ? ' (any one)' : '');
-      if (p.hasSessionControls) return 'session controls only, no grant requirement';
-      return 'no grant or session controls';
-    }
-
-    function sameControls(a, b) {
-      if (a.grantOperator !== b.grantOperator) return false;
-      const as = [...a.grantControls].sort();
-      const bs = [...b.grantControls].sort();
-      return as.length === bs.length && as.every((v, i) => v === bs[i]);
-    }
-
-    function analyse(policies) {
-      const enabled = policies.filter((p) => p.state === 'enabled');
-      const reportOnly = policies.filter((p) => p.state === 'enabledForReportingButNotEnforced');
-      const disabled = policies.filter((p) => p.state === 'disabled' || p.state === 'unknown');
-
-      const gaps = [];
-      if (!enabled.some((p) => includesAllUsers(p) && includesAllApps(p) && requiresMfa(p) && !isBlock(p))) {
-        gaps.push('No enabled policy requires MFA for all users across all cloud apps.');
-      }
-      if (!enabled.some(blocksLegacyAuth)) {
-        gaps.push('No enabled policy blocks legacy authentication (Exchange ActiveSync / other clients).');
-      }
-      const roleTargeted = enabled.filter(targetsRoles);
-      if (roleTargeted.length === 0) {
-        gaps.push('No enabled policy explicitly targets privileged directory roles.');
-      } else if (!roleTargeted.some((p) => requiresMfa(p) || requiresDevice(p))) {
-        gaps.push('Role-targeted polic' + (roleTargeted.length === 1 ? 'y exists' : 'ies exist') + ', but none of them require MFA or a compliant/domain-joined device.');
-      }
-      if (!enabled.some((p) => requiresDevice(p) || requiresAppAssurance(p))) {
-        gaps.push('No enabled policy requires a compliant/domain-joined device or an approved/compliant app anywhere \u2014 worth confirming device assurance is handled, even if not here.');
-      }
-      if (!enabled.some((p) => p.signInRisk.length || p.userRisk.length)) {
-        gaps.push('No sign-in-risk or user-risk based policy found (requires Entra ID P2 \u2014 ignore this if you\u2019re on P1).');
-      }
-
-      const lockoutRisks = enabled
-        .filter((p) => isBlock(p) && includesAllUsers(p) && includesAllApps(p))
-        .map((p) => ({ name: p.name, excludeUsers: p.excludeUsers, excludeGroups: p.excludeGroups }));
-
-      const noOps = enabled
-        .filter((p) => p.grantControls.length === 0 && !p.hasSessionControls)
-        .map((p) => p.name);
-
-      const overlaps = [];
-      for (let i = 0; i < enabled.length; i++) {
-        for (let j = i + 1; j < enabled.length; j++) {
-          const a = enabled[i];
-          const b = enabled[j];
-          if (!usersOverlap(a, b) || !appsOverlap(a, b)) continue;
-          let kind;
-          let note;
-          if (isBlock(a) && isBlock(b)) {
-            kind = 'redundant-block';
-            note = 'Both policies block this overlapping scope \u2014 likely redundant.';
-          } else if (isBlock(a) !== isBlock(b)) {
-            kind = 'conflict';
-            note = 'One blocks, the other grants, over overlapping scope \u2014 block generally wins, but confirm that\u2019s intended.';
-          } else if (sameControls(a, b)) {
-            kind = 'redundant';
-            note = 'Same grant controls over overlapping scope \u2014 consider consolidating into one policy.';
-          } else {
-            kind = 'layered';
-            note = 'Different controls over overlapping scope \u2014 Entra applies both (AND) when a sign-in matches each, so this person would need to satisfy all of them together. Confirm that\u2019s intentional layering, not accidental over-restriction.';
-          }
-          overlaps.push({ a: a.name, b: b.name, aControls: controlSummary(a), bControls: controlSummary(b), kind, note });
-        }
-      }
-
-      const exclusionEntries = [];
-      const exclusionCounts = new Map();
-      for (const p of [...enabled, ...reportOnly]) {
-        const all = [...p.excludeUsers, ...p.excludeGroups, ...p.excludeRoles, ...p.excludeGuests];
-        if (all.length === 0) continue;
-        exclusionEntries.push({ name: p.name, state: p.state, excludeUsers: p.excludeUsers, excludeGroups: p.excludeGroups, excludeRoles: p.excludeRoles, excludeGuests: p.excludeGuests });
-        for (const id of all) {
-          exclusionCounts.set(id, (exclusionCounts.get(id) || 0) + 1);
-        }
-      }
-      const repeatedExclusions = [...exclusionCounts.entries()].filter(([, n]) => n > 1).sort((x, y) => y[1] - x[1]);
-
-      const warnings = policies
-        .filter((p) => p.grantControls.length === 0 && !p.hasSessionControls && p.state !== 'enabled')
-        .map((p) => `"${p.name}" (${p.state}) has no grantControls or sessionControls in the pasted JSON \u2014 either it genuinely does nothing, or the export was sanitised more heavily than expected.`);
-
-      return {
-        counts: { total: policies.length, enabled: enabled.length, reportOnly: reportOnly.length, disabled: disabled.length },
-        gaps,
-        lockoutRisks,
-        noOps,
-        overlaps,
-        exclusionEntries,
-        repeatedExclusions,
-        warnings,
-        disabledNames: disabled.map((p) => p.name),
-        reportOnlyNames: reportOnly.map((p) => p.name),
-      };
-    }
-
-    function el(tag, attrs, children) {
-      const node = document.createElement(tag);
-      if (attrs) {
-        for (const [k, v] of Object.entries(attrs)) {
-          if (k === 'class') node.className = v;
-          else node.setAttribute(k, v);
-        }
-      }
-      for (const child of children || []) {
-        node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
-      }
-      return node;
-    }
-
-    function section(titleText, bodyNodes) {
-      return el('section', { class: 'report-section' }, [el('h2', null, [titleText]), ...bodyNodes]);
-    }
-
-    function listOf(items) {
-      return el('ul', null, items.map((t) => el('li', null, [t])));
-    }
-
-    function render(result) {
-      const out = document.getElementById('output');
-      out.replaceChildren();
-
-      const c = result.counts;
-      out.appendChild(
-        el('div', { class: 'summary' }, [
-          el('span', null, [`${c.total} polic${c.total === 1 ? 'y' : 'ies'}`]),
-          el('span', null, [`${c.enabled} enabled`]),
-          el('span', null, [`${c.reportOnly} report-only`]),
-          el('span', null, [`${c.disabled} disabled`]),
-        ]),
-      );
-
-      out.appendChild(
-        section('Coverage gaps', [
-          result.gaps.length
-            ? listOf(result.gaps)
-            : el('p', { class: 'ok' }, ['No gaps found against the baseline checks this tool runs \u2014 see the disclaimer above on what it can\u2019t see.']),
-        ]),
-      );
-
-      if (result.lockoutRisks.length) {
-        out.appendChild(
-          section('Lockout risk', [
-            el('p', null, ['A block policy matches all users and all apps \u2014 confirm break-glass / emergency-access accounts are excluded:']),
-            listOf(
-              result.lockoutRisks.map((r) => {
-                const excl = [...r.excludeUsers, ...r.excludeGroups];
-                return `"${r.name}" \u2014 current exclusions: ${excl.length ? excl.join(', ') : 'none listed'}`;
-              }),
-            ),
-          ]),
-        );
-      }
-
-      if (result.noOps.length) {
-        out.appendChild(
-          section('No-op policies', [
-            el('p', null, ['Enabled, but with no grant controls and no session controls in the pasted JSON \u2014 check these are intentional:']),
-            listOf(result.noOps),
-          ]),
-        );
-      }
-
-      out.appendChild(
-        section('Overlaps', [
-          result.overlaps.length
-            ? listOf(
-                result.overlaps.map((o) => `[${o.kind}] "${o.a}" (${o.aControls}) \u2194 "${o.b}" (${o.bControls}) \u2014 ${o.note}`),
-              )
-            : el('p', { class: 'ok' }, ['No overlapping enabled policies found by this tool\u2019s scope comparison.']),
-        ]),
-      );
-
-      out.appendChild(
-        section('Exclusions', [
-          result.repeatedExclusions.length
-            ? el('div', null, [
-                el('p', null, ['IDs excluded from more than one policy \u2014 confirm each is an intentional, known exception:']),
-                listOf(result.repeatedExclusions.map(([id, n]) => `${id} \u2014 excluded in ${n} policies`)),
-              ])
-            : el('p', { class: 'ok' }, ['No ID is excluded from more than one policy.']),
-          result.exclusionEntries.length
-            ? el('details', null, [
-                el('summary', null, ['Per-policy exclusions']),
-                listOf(
-                  result.exclusionEntries.map((e) => {
-                    const parts = [];
-                    if (e.excludeUsers.length) parts.push('users: ' + e.excludeUsers.join(', '));
-                    if (e.excludeGroups.length) parts.push('groups: ' + e.excludeGroups.join(', '));
-                    if (e.excludeRoles.length) parts.push('roles: ' + e.excludeRoles.join(', '));
-                    if (e.excludeGuests.length) parts.push('guests: ' + e.excludeGuests.join(', '));
-                    return `"${e.name}" (${e.state}) \u2014 ${parts.join('; ')}`;
-                  }),
-                ),
-              ])
-            : null,
-        ].filter(Boolean)),
-      );
-
-      if (result.reportOnlyNames.length || result.disabledNames.length) {
-        out.appendChild(
-          section('Not currently enforcing', [
-            result.reportOnlyNames.length ? el('p', null, ['Report-only: ' + result.reportOnlyNames.join(', ')]) : null,
-            result.disabledNames.length ? el('p', null, ['Disabled: ' + result.disabledNames.join(', ')]) : null,
-          ].filter(Boolean)),
-        );
-      }
-
-      if (result.warnings.length) {
-        out.appendChild(section('Data warnings', [listOf(result.warnings)]));
-      }
-
-      out.hidden = false;
-    }
-
-    function showError(message) {
-      const box = document.getElementById('errorBox');
-      box.textContent = message;
-      box.hidden = false;
-      document.getElementById('output').hidden = true;
-    }
-
-    function runReview() {
-      const box = document.getElementById('errorBox');
-      box.hidden = true;
-      const text = document.getElementById('policyInput').value.trim();
-      if (!text) {
-        showError('Paste a policy export first.');
-        return;
-      }
-      try {
-        const policies = parseInput(text);
-        render(analyse(policies));
-      } catch (e) {
-        showError(e.message);
-      }
-    }
-
-    const examplePolicies = {
-      value: [
-        {
-          id: 'policy-mfa-all',
-          displayName: 'Require MFA for all users',
-          state: 'enabled',
-          conditions: {
-            users: { includeUsers: ['All'], excludeUsers: ['breakglass-1'] },
-            applications: { includeApplications: ['All'] },
-            clientAppTypes: ['all'],
-          },
-          grantControls: { operator: 'OR', builtInControls: ['mfa'] },
-        },
-        {
-          id: 'policy-block-legacy',
-          displayName: 'Block legacy authentication',
-          state: 'enabled',
-          conditions: {
-            users: { includeUsers: ['All'], excludeUsers: ['breakglass-1'] },
-            applications: { includeApplications: ['All'] },
-            clientAppTypes: ['exchangeActiveSync', 'other'],
-          },
-          grantControls: { operator: 'OR', builtInControls: ['block'] },
-        },
-        {
-          id: 'policy-admins-device',
-          displayName: 'Admins require compliant device',
-          state: 'enabled',
-          conditions: {
-            users: { includeRoles: ['global-admin-role-id', 'sec-admin-role-id'], excludeUsers: ['breakglass-1'] },
-            applications: { includeApplications: ['All'] },
-          },
-          grantControls: { operator: 'AND', builtInControls: ['mfa', 'compliantDevice'] },
-        },
-        {
-          id: 'policy-sharepoint-mfa',
-          displayName: 'MFA for SharePoint (overlaps with the all-users policy)',
-          state: 'enabled',
-          conditions: {
-            users: { includeUsers: ['All'], excludeUsers: ['service-account-1'] },
-            applications: { includeApplications: ['sharepoint-app-id'] },
-          },
-          grantControls: { operator: 'OR', builtInControls: ['mfa'] },
-        },
-        {
-          id: 'policy-finance-app-protection',
-          displayName: 'Finance app requires approved app (conflicts if device also required)',
-          state: 'enabledForReportingButNotEnforced',
-          conditions: {
-            users: { includeGroups: ['finance-group-id'], excludeUsers: ['breakglass-1'] },
-            applications: { includeApplications: ['finance-app-id'] },
-          },
-          grantControls: { operator: 'OR', builtInControls: ['approvedApplication'] },
-        },
-        {
-          id: 'policy-old-draft',
-          displayName: 'Old draft, never finished',
-          state: 'disabled',
-          conditions: { users: { includeUsers: ['All'] }, applications: { includeApplications: ['All'] } },
-          grantControls: {},
-        },
-      ],
-    };
-
-    document.getElementById('reviewBtn').addEventListener('click', runReview);
-    document.getElementById('exampleBtn').addEventListener('click', () => {
-      document.getElementById('policyInput').value = JSON.stringify(examplePolicies, null, 2);
-      runReview();
-    });
-    document.getElementById('clearBtn').addEventListener('click', () => {
-      document.getElementById('policyInput').value = '';
-      document.getElementById('errorBox').hidden = true;
-      document.getElementById('output').hidden = true;
-      document.getElementById('output').replaceChildren();
-    });
-  </script>
+  <script is:inline set:html={pageScript}></script>
 
   <style>
     *{box-sizing:border-box; margin:0; padding:0;}
@@ -548,6 +170,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     hand keeps it from leaking onto the rest of the page instead.
   -->
   <style is:global>
+    #output .notice{
+      font-family:var(--font-mono);
+      font-size:13px;
+      color:var(--accent-text);
+      background:var(--tag-bg);
+      border:1px solid var(--border);
+      border-left:3px solid var(--accent);
+      border-radius:8px;
+      padding:12px 16px;
+      margin-bottom:20px;
+    }
+    #output .notice ul{ padding-left:20px; margin:0; }
+    #output .notice li{ margin-bottom:4px; }
+
     #output .summary{
       display:flex;
       gap:18px;

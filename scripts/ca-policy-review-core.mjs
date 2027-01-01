@@ -1,0 +1,555 @@
+// Conditional Access Policy Set Reviewer - core analysis logic.
+//
+// This file has no import/export statements and never touches the DOM, on purpose:
+// it is meant to run unmodified in two places. First, as a plain Node script for
+// regression testing (`node scripts/ca-policy-review-core.mjs --self-test`). Second,
+// spliced byte-for-byte into src/pages/ca-policy-reviewer.astro's inline <script> at
+// build time, so the page's Content Security Policy can hash-lock it and the logic
+// that ships is provably the same logic the self-test exercised - no separate copy
+// to drift out of sync.
+//
+// Everything here is deliberately conservative about what it claims. A pasted policy
+// export is incomplete almost by definition (group membership, nested groups, dynamic
+// group rules, risk signals and named-location contents all live in the tenant, not in
+// the JSON) - so findings are split into confirmed gaps (nothing in the data could
+// satisfy the check) and caveats (something looks like it might satisfy the check, but
+// a condition this tool can't fully evaluate means it's worth a second look, not a
+// verdict either way).
+
+const MAX_INPUT_CHARS = 5_000_000;
+const MAX_POLICIES = 2000;
+const MAX_POLICIES_FOR_OVERLAP = 300;
+
+function normArr(x) {
+  if (Array.isArray(x)) return x;
+  if (x === null || x === undefined) return [];
+  return [x];
+}
+
+function sortedEqual(a, b) {
+  if (a.length !== b.length) return false;
+  const as = [...a].sort();
+  const bs = [...b].sort();
+  return as.every((v, i) => v === bs[i]);
+}
+
+function looksLikePolicy(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  return 'conditions' in raw || 'grantControls' in raw || 'sessionControls' in raw || 'displayName' in raw || 'state' in raw;
+}
+
+function normalisePolicy(raw, index) {
+  const conditions = raw.conditions || {};
+  const users = conditions.users || {};
+  const apps = conditions.applications || {};
+  const platforms = conditions.platforms || {};
+  const locations = conditions.locations || {};
+  const devices = conditions.devices || {};
+  const grant = raw.grantControls || {};
+  return {
+    id: raw.id || `(no id, item ${index + 1})`,
+    name: raw.displayName || `(untitled policy, item ${index + 1})`,
+    state: raw.state || 'unknown',
+    includeUsers: normArr(users.includeUsers),
+    excludeUsers: normArr(users.excludeUsers),
+    includeGroups: normArr(users.includeGroups),
+    excludeGroups: normArr(users.excludeGroups),
+    includeRoles: normArr(users.includeRoles),
+    excludeRoles: normArr(users.excludeRoles),
+    includeGuests: normArr(users.includeGuestsOrExternalUsers),
+    excludeGuests: normArr(users.excludeGuestsOrExternalUsers),
+    includeApps: normArr(apps.includeApplications),
+    excludeApps: normArr(apps.excludeApplications),
+    clientAppTypes: normArr(conditions.clientAppTypes),
+    includePlatforms: normArr(platforms.includePlatforms),
+    excludePlatforms: normArr(platforms.excludePlatforms),
+    includeLocations: normArr(locations.includeLocations),
+    excludeLocations: normArr(locations.excludeLocations),
+    signInRisk: normArr(conditions.signInRiskLevels),
+    userRisk: normArr(conditions.userRiskLevels),
+    hasDeviceFilter: !!(devices.deviceFilter && devices.deviceFilter.rule),
+    grantOperator: grant.operator || null,
+    grantControls: normArr(grant.builtInControls),
+    hasSessionControls: !!(raw.sessionControls && Object.keys(raw.sessionControls).length),
+    looksIncomplete: !looksLikePolicy(raw),
+  };
+}
+
+// Parses the pasted text into a list of raw policy objects plus any top-level
+// warnings about the shape of the export itself (pagination, wrong envelope shape).
+// Throws only for input that can't be read as policies at all.
+function parseInput(text) {
+  if (typeof text !== 'string') throw new Error('Expected a string of pasted JSON.');
+  if (text.length > MAX_INPUT_CHARS) {
+    throw new Error(
+      `That's ${(text.length / 1_000_000).toFixed(1)}MB of text - over this tool's ${MAX_INPUT_CHARS / 1_000_000}MB limit. Paste a smaller export (e.g. split by policy state, or drop unrelated fields).`,
+    );
+  }
+
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    throw new Error("That isn't valid JSON - " + e.message);
+  }
+
+  const topWarnings = [];
+  let list;
+
+  if (Array.isArray(data)) {
+    list = data;
+  } else if (data && typeof data === 'object' && Array.isArray(data.value)) {
+    list = data.value;
+    if (data['@odata.nextLink']) {
+      topWarnings.push(
+        'This export has an @odata.nextLink \u2014 there are more policies on another page beyond what\u2019s pasted here. Fetch every page and combine them before relying on this report; everything below only reflects the policies actually pasted.',
+      );
+    }
+  } else if (data && typeof data === 'object' && ('@odata.context' in data || '@odata.nextLink' in data)) {
+    // Looks like a Graph response envelope, but without a usable `value` array -
+    // treating it as a single policy would be actively misleading.
+    throw new Error(
+      'This looks like a Graph API response envelope (it has an @odata.* key) but no `value` array of policies was found inside it. Paste the envelope\u2019s `value` array, or the whole envelope, not a partial fragment.',
+    );
+  } else if (data && typeof data === 'object') {
+    list = [data];
+  } else {
+    throw new Error('Expected a policy object, a bare array of policies, or a { "value": [...] } response.');
+  }
+
+  if (list.length === 0) throw new Error('No policies found in the pasted JSON.');
+  if (list.length > MAX_POLICIES) {
+    throw new Error(`${list.length} policies is over this tool's ${MAX_POLICIES}-policy limit. Paste a smaller set (e.g. one state at a time).`);
+  }
+
+  const policies = list.map(normalisePolicy);
+  const incompleteCount = policies.filter((p) => p.looksIncomplete).length;
+  if (incompleteCount > 0) {
+    topWarnings.push(
+      `${incompleteCount} item(s) in this export don\u2019t have any field this tool recognises as part of a Conditional Access policy (conditions, grantControls, sessionControls, displayName or state). They\u2019re included below as-is, but check the export wasn\u2019t truncated or reshaped before pasting.`,
+    );
+  }
+
+  return { policies, topWarnings };
+}
+
+function includesAllUsers(p) { return p.includeUsers.includes('All'); }
+function includesAllApps(p) { return p.includeApps.includes('All'); }
+function isBlock(p) { return p.grantControls.includes('block'); }
+
+// A control is only a *guarantee* if there's no OR-alternative that lets someone in
+// without it. A single control (any operator) is a guarantee; multiple controls under
+// AND are each a guarantee; multiple controls under OR are alternatives - satisfying
+// any one of them is enough, so none of them individually is guaranteed.
+function isHardControl(p, control) {
+  if (!p.grantControls.includes(control)) return false;
+  if (p.grantControls.length === 1) return true;
+  return p.grantOperator === 'AND';
+}
+function isSoftControl(p, control) {
+  return p.grantControls.includes(control) && p.grantControls.length > 1 && p.grantOperator !== 'AND';
+}
+
+function requiresMfaHard(p) { return isHardControl(p, 'mfa'); }
+function requiresMfaSoft(p) { return isSoftControl(p, 'mfa'); }
+function requiresDeviceHard(p) { return isHardControl(p, 'compliantDevice') || isHardControl(p, 'domainJoinedDevice'); }
+function requiresAppAssuranceHard(p) { return isHardControl(p, 'compliantApplication') || isHardControl(p, 'approvedApplication'); }
+function targetsRoles(p) { return p.includeRoles.length > 0; }
+
+const LEGACY_AUTH_TYPES = ['exchangeActiveSync', 'other'];
+function legacyAuthTypesBlocked(p) {
+  if (!isBlock(p)) return [];
+  return LEGACY_AUTH_TYPES.filter((t) => p.clientAppTypes.includes(t));
+}
+
+// Conditions that narrow an otherwise "all users, all apps" claim, beyond what the
+// headline users/apps scope suggests. Reported as caveats, not gaps - they don't mean
+// the policy is wrong, just that "all users/all apps" isn't the whole story.
+function scopeNarrowingNotes(p) {
+  const notes = [];
+  if (p.clientAppTypes.length && !p.clientAppTypes.includes('all')) {
+    notes.push(`client app types are limited to ${p.clientAppTypes.join(', ')}, not all`);
+  }
+  if (p.includePlatforms.length && !p.includePlatforms.includes('all')) {
+    notes.push(`platforms are limited to ${p.includePlatforms.join(', ')}`);
+  }
+  if (p.includeLocations.length && !p.includeLocations.includes('All')) {
+    notes.push(`locations are limited to ${p.includeLocations.join(', ')}`);
+  }
+  if (p.signInRisk.length || p.userRisk.length) {
+    notes.push('it only applies at specific sign-in/user risk levels');
+  }
+  if (p.hasDeviceFilter) {
+    notes.push('it has a device filter rule this tool can\u2019t evaluate');
+  }
+  return notes;
+}
+
+function exclusionNote(p) {
+  const all = [...p.excludeUsers, ...p.excludeGroups, ...p.excludeRoles, ...p.excludeGuests];
+  if (all.length === 0) return null;
+  return `excludes ${all.length} id(s) (${all.join(', ')}) \u2014 confirm that\u2019s a deliberate, narrow exception`;
+}
+
+function setOverlaps(a, b) { return a.some((v) => b.includes(v)); }
+function usersOverlap(a, b) {
+  if (includesAllUsers(a) || includesAllUsers(b)) return true;
+  return setOverlaps(a.includeUsers, b.includeUsers) || setOverlaps(a.includeGroups, b.includeGroups) || setOverlaps(a.includeRoles, b.includeRoles);
+}
+function appsOverlap(a, b) {
+  if (includesAllApps(a) || includesAllApps(b)) return true;
+  return setOverlaps(a.includeApps, b.includeApps);
+}
+
+function controlSummary(p) {
+  if (isBlock(p)) return 'block';
+  if (p.grantControls.length) return p.grantControls.join(p.grantOperator === 'AND' ? ' + ' : ' or ');
+  if (p.hasSessionControls) return 'session controls only, no grant requirement';
+  return 'no grant or session controls';
+}
+
+function sameControls(a, b) {
+  if (a.grantOperator !== b.grantOperator) return false;
+  return sortedEqual(a.grantControls, b.grantControls);
+}
+
+// Conditions beyond users/apps/grant-controls that, if they differ, mean two policies
+// over the same scope are NOT actually redundant - they apply to different contexts.
+function conditionsRoughlyMatch(a, b) {
+  if (a.hasDeviceFilter || b.hasDeviceFilter) return false; // can't compare an opaque filter rule
+  return (
+    sortedEqual(a.clientAppTypes, b.clientAppTypes) &&
+    sortedEqual(a.includePlatforms, b.includePlatforms) &&
+    sortedEqual(a.excludePlatforms, b.excludePlatforms) &&
+    sortedEqual(a.includeLocations, b.includeLocations) &&
+    sortedEqual(a.excludeLocations, b.excludeLocations) &&
+    sortedEqual(a.signInRisk, b.signInRisk) &&
+    sortedEqual(a.userRisk, b.userRisk)
+  );
+}
+
+function conditionDifferenceNote(a, b) {
+  const dims = [];
+  if (a.hasDeviceFilter || b.hasDeviceFilter) dims.push('a device filter rule this tool can\u2019t compare');
+  if (!sortedEqual(a.clientAppTypes, b.clientAppTypes)) dims.push('client app types');
+  if (!sortedEqual(a.includePlatforms, b.includePlatforms) || !sortedEqual(a.excludePlatforms, b.excludePlatforms)) dims.push('platforms');
+  if (!sortedEqual(a.includeLocations, b.includeLocations) || !sortedEqual(a.excludeLocations, b.excludeLocations)) dims.push('locations');
+  if (!sortedEqual(a.signInRisk, b.signInRisk) || !sortedEqual(a.userRisk, b.userRisk)) dims.push('risk levels');
+  return dims.join(', ');
+}
+
+function analyse(policies) {
+  const enabled = policies.filter((p) => p.state === 'enabled');
+  const reportOnly = policies.filter((p) => p.state === 'enabledForReportingButNotEnforced');
+  const disabled = policies.filter((p) => p.state === 'disabled' || p.state === 'unknown');
+
+  const gaps = [];
+  const caveats = [];
+
+  // --- MFA for all users / all apps ---
+  const hardMfaAll = enabled.filter((p) => includesAllUsers(p) && includesAllApps(p) && requiresMfaHard(p) && !isBlock(p));
+  const softMfaAll = enabled.filter((p) => includesAllUsers(p) && includesAllApps(p) && requiresMfaSoft(p) && !isBlock(p));
+  if (hardMfaAll.length === 0 && softMfaAll.length === 0) {
+    gaps.push('No enabled policy requires MFA for all users across all cloud apps.');
+  } else {
+    for (const p of hardMfaAll) {
+      const notes = [exclusionNote(p), ...scopeNarrowingNotes(p)].filter(Boolean);
+      if (notes.length) caveats.push(`"${p.name}" looks like it requires MFA for all users/apps, but ${notes.join('; ')}.`);
+    }
+    for (const p of softMfaAll) {
+      const notes = [exclusionNote(p), ...scopeNarrowingNotes(p)].filter(Boolean);
+      caveats.push(
+        `"${p.name}" offers mfa as one of several alternative controls (${controlSummary(p)}) rather than requiring it outright \u2014 someone could satisfy this policy a different way and never be prompted for MFA${notes.length ? '. Also: ' + notes.join('; ') : ''}.`,
+      );
+    }
+    if (hardMfaAll.length === 0) {
+      gaps.push('MFA appears only as an optional (OR-combined) control on policies covering all users/apps \u2014 nothing requires it outright. See the caveats below.');
+    }
+  }
+
+  // --- Legacy authentication ---
+  const fullyBlocked = enabled.filter((p) => legacyAuthTypesBlocked(p).length === LEGACY_AUTH_TYPES.length);
+  const partiallyBlocked = enabled.filter((p) => {
+    const n = legacyAuthTypesBlocked(p).length;
+    return n > 0 && n < LEGACY_AUTH_TYPES.length;
+  });
+  if (fullyBlocked.length === 0 && partiallyBlocked.length === 0) {
+    gaps.push('No enabled policy blocks legacy authentication (Exchange ActiveSync / other clients).');
+  } else if (fullyBlocked.length === 0) {
+    for (const p of partiallyBlocked) {
+      const blocked = legacyAuthTypesBlocked(p);
+      const missing = LEGACY_AUTH_TYPES.filter((t) => !blocked.includes(t));
+      gaps.push(`"${p.name}" blocks legacy auth for ${blocked.join(', ')} but not ${missing.join(', ')} \u2014 legacy-auth blocking is incomplete.`);
+    }
+  } else {
+    for (const p of fullyBlocked) {
+      const notes = scopeNarrowingNotes(p).filter((n) => !n.startsWith('client app types'));
+      if (notes.length) caveats.push(`"${p.name}" fully blocks legacy auth, but ${notes.join('; ')}.`);
+    }
+  }
+
+  // --- Privileged roles ---
+  const roleTargeted = enabled.filter(targetsRoles);
+  if (roleTargeted.length === 0) {
+    gaps.push('No enabled policy explicitly targets privileged directory roles.');
+  } else {
+    const protectedRoles = roleTargeted.filter((p) => requiresMfaHard(p) || requiresDeviceHard(p));
+    if (protectedRoles.length === 0) {
+      gaps.push('Role-targeted polic' + (roleTargeted.length === 1 ? 'y exists' : 'ies exist') + ', but none require MFA or a compliant/domain-joined device outright.');
+    } else {
+      for (const p of protectedRoles) {
+        const softOnly = !requiresMfaHard(p) && !requiresDeviceHard(p) && (requiresMfaSoft(p) || isSoftControl(p, 'compliantDevice') || isSoftControl(p, 'domainJoinedDevice'));
+        if (softOnly) caveats.push(`"${p.name}" targets privileged roles, but MFA/device is only an OR-combined option, not guaranteed.`);
+      }
+    }
+  }
+
+  // --- Device / app assurance anywhere ---
+  if (!enabled.some((p) => requiresDeviceHard(p) || requiresAppAssuranceHard(p))) {
+    gaps.push('No enabled policy requires a compliant/domain-joined device or an approved/compliant app anywhere \u2014 worth confirming device assurance is handled, even if not here.');
+  }
+
+  // --- Risk-based policies ---
+  if (!enabled.some((p) => p.signInRisk.length || p.userRisk.length)) {
+    gaps.push('No sign-in-risk or user-risk based policy found (requires Entra ID P2 \u2014 ignore this if you\u2019re on P1).');
+  }
+
+  // --- Lockout risk ---
+  const lockoutRisks = enabled
+    .filter((p) => isBlock(p) && includesAllUsers(p) && includesAllApps(p))
+    .map((p) => ({ name: p.name, excludeUsers: p.excludeUsers, excludeGroups: p.excludeGroups, narrowing: scopeNarrowingNotes(p) }));
+
+  const noOps = enabled.filter((p) => p.grantControls.length === 0 && !p.hasSessionControls).map((p) => p.name);
+
+  // --- Overlaps (capped for very large sets) ---
+  const overlaps = [];
+  let overlapSkipped = false;
+  if (enabled.length > MAX_POLICIES_FOR_OVERLAP) {
+    overlapSkipped = true;
+  } else {
+    for (let i = 0; i < enabled.length; i++) {
+      for (let j = i + 1; j < enabled.length; j++) {
+        const a = enabled[i];
+        const b = enabled[j];
+        if (!usersOverlap(a, b) || !appsOverlap(a, b)) continue;
+        let kind;
+        let note;
+        if (isBlock(a) !== isBlock(b)) {
+          kind = 'conflict';
+          note = 'One blocks, the other grants, over overlapping scope \u2014 block generally wins, but confirm that\u2019s intended.';
+        } else if (sameControls(a, b)) {
+          if (conditionsRoughlyMatch(a, b)) {
+            kind = isBlock(a) ? 'redundant-block' : 'redundant';
+            note = isBlock(a)
+              ? 'Both policies block this overlapping scope with matching conditions \u2014 likely redundant.'
+              : 'Same grant controls and matching conditions over overlapping scope \u2014 consider consolidating into one policy.';
+          } else {
+            kind = 'overlap-differs';
+            note = `Same grant controls over overlapping scope, but they differ in ${conditionDifferenceNote(a, b)} \u2014 treat as independent until you\u2019ve compared those conditions directly, not as redundant.`;
+          }
+        } else {
+          kind = 'layered';
+          note = 'Different controls over overlapping scope \u2014 Entra applies both (AND) when a sign-in matches each, so this person would need to satisfy all of them together. Confirm that\u2019s intentional layering, not accidental over-restriction.';
+        }
+        overlaps.push({ a: a.name, b: b.name, aControls: controlSummary(a), bControls: controlSummary(b), kind, note });
+      }
+    }
+  }
+
+  // --- Exclusions ---
+  const exclusionEntries = [];
+  const exclusionCounts = new Map();
+  for (const p of [...enabled, ...reportOnly]) {
+    const all = [...p.excludeUsers, ...p.excludeGroups, ...p.excludeRoles, ...p.excludeGuests];
+    if (all.length === 0) continue;
+    exclusionEntries.push({ name: p.name, state: p.state, excludeUsers: p.excludeUsers, excludeGroups: p.excludeGroups, excludeRoles: p.excludeRoles, excludeGuests: p.excludeGuests });
+    for (const id of all) exclusionCounts.set(id, (exclusionCounts.get(id) || 0) + 1);
+  }
+  const repeatedExclusions = [...exclusionCounts.entries()].filter(([, n]) => n > 1).sort((x, y) => y[1] - x[1]);
+
+  const dataWarnings = policies
+    .filter((p) => p.grantControls.length === 0 && !p.hasSessionControls && p.state !== 'enabled')
+    .map((p) => `"${p.name}" (${p.state}) has no grantControls or sessionControls in the pasted JSON \u2014 either it genuinely does nothing, or the export was sanitised more heavily than expected.`);
+
+  return {
+    counts: { total: policies.length, enabled: enabled.length, reportOnly: reportOnly.length, disabled: disabled.length },
+    gaps,
+    caveats,
+    lockoutRisks,
+    noOps,
+    overlaps,
+    overlapSkipped,
+    overlapSkippedAt: MAX_POLICIES_FOR_OVERLAP,
+    exclusionEntries,
+    repeatedExclusions,
+    dataWarnings,
+    disabledNames: disabled.map((p) => p.name),
+    reportOnlyNames: reportOnly.map((p) => p.name),
+  };
+}
+
+function selfTest() {
+  const failures = [];
+  const check = (condition, message) => {
+    if (!condition) failures.push(message);
+  };
+
+  const basePolicy = (overrides) =>
+    Object.assign(
+      {
+        id: 'p1',
+        displayName: 'Test policy',
+        state: 'enabled',
+        conditions: { users: { includeUsers: ['All'] }, applications: { includeApplications: ['All'] } },
+        grantControls: { operator: 'OR', builtInControls: ['mfa'] },
+      },
+      overrides,
+    );
+
+  // --- Hard vs soft MFA ---
+  {
+    const { policies } = parseInput(JSON.stringify([basePolicy({})]));
+    const r = analyse(policies);
+    check(!r.gaps.some((g) => /MFA for all users/.test(g)), 'single-control MFA policy should satisfy the all-users-MFA baseline');
+  }
+  {
+    const p = basePolicy({ grantControls: { operator: 'OR', builtInControls: ['mfa', 'compliantDevice'] } });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(
+      r.gaps.some((g) => /optional/i.test(g)) || r.caveats.some((c) => /alternative/i.test(c)),
+      'OR-combined mfa+compliantDevice must not be treated as a hard MFA guarantee',
+    );
+  }
+  {
+    const p = basePolicy({ grantControls: { operator: 'AND', builtInControls: ['mfa', 'compliantDevice'] } });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(!r.gaps.some((g) => /MFA for all users/.test(g)), 'AND-combined mfa+compliantDevice is a hard MFA guarantee and should satisfy the baseline');
+  }
+
+  // --- Exclusions caveat ---
+  {
+    const p = basePolicy({ conditions: { users: { includeUsers: ['All'], excludeUsers: ['u1', 'u2'] }, applications: { includeApplications: ['All'] } }, grantControls: { operator: 'OR', builtInControls: ['mfa'] } });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(r.caveats.some((c) => /excludes 2 id/.test(c)), 'exclusions on an otherwise-satisfying policy must surface as a caveat, not a silent pass');
+  }
+
+  // --- Narrow scope caveat ---
+  {
+    const p = basePolicy({ conditions: { users: { includeUsers: ['All'] }, applications: { includeApplications: ['All'] }, clientAppTypes: ['browser'] } });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(r.caveats.some((c) => /client app types/.test(c)), 'narrow clientAppTypes must be surfaced as a caveat on an all-users-MFA claim');
+  }
+
+  // --- Legacy auth full vs partial ---
+  {
+    const p = basePolicy({ conditions: { users: { includeUsers: ['All'] }, applications: { includeApplications: ['All'] }, clientAppTypes: ['exchangeActiveSync'] }, grantControls: { operator: 'OR', builtInControls: ['block'] } });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(r.gaps.some((g) => /incomplete/.test(g)), 'blocking only exchangeActiveSync (not other) must be reported as incomplete legacy-auth coverage');
+  }
+  {
+    const p = basePolicy({ conditions: { users: { includeUsers: ['All'] }, applications: { includeApplications: ['All'] }, clientAppTypes: ['exchangeActiveSync', 'other'] }, grantControls: { operator: 'OR', builtInControls: ['block'] } });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(!r.gaps.some((g) => /legacy auth/.test(g)), 'blocking both exchangeActiveSync and other should fully satisfy the legacy-auth baseline');
+  }
+
+  // --- @odata.nextLink detection ---
+  {
+    const { topWarnings } = parseInput(JSON.stringify({ value: [basePolicy({})], '@odata.nextLink': 'https://graph.microsoft.com/v1.0/...' }));
+    check(topWarnings.some((w) => /nextLink/.test(w)), '@odata.nextLink must produce a pagination warning');
+  }
+  {
+    const { topWarnings } = parseInput(JSON.stringify({ value: [basePolicy({})] }));
+    check(!topWarnings.some((w) => /nextLink/.test(w)), 'no nextLink warning should appear when there is no nextLink');
+  }
+
+  // --- Malformed envelope detection ---
+  {
+    let threw = false;
+    try {
+      parseInput(JSON.stringify({ '@odata.context': 'https://graph.microsoft.com/v1.0/$metadata#foo' }));
+    } catch (e) {
+      threw = /envelope/.test(e.message);
+    }
+    check(threw, 'an @odata envelope with no value array must be rejected with a clear error, not treated as one policy');
+  }
+
+  // --- Item that doesn't look like a policy ---
+  {
+    const { policies, topWarnings } = parseInput(JSON.stringify([basePolicy({}), { foo: 'bar' }]));
+    check(policies.some((p) => p.looksIncomplete), 'an object with no CA-policy-shaped fields should be flagged as looksIncomplete');
+    check(topWarnings.some((w) => /don.t have any field/.test(w)), 'at least one top-level warning should mention the unrecognised item');
+  }
+
+  // --- Redundancy requires matching conditions ---
+  {
+    const a = basePolicy({ id: 'a', displayName: 'A', conditions: { users: { includeUsers: ['All'] }, applications: { includeApplications: ['All'] }, clientAppTypes: ['browser'] } });
+    const b = basePolicy({ id: 'b', displayName: 'B', conditions: { users: { includeUsers: ['All'] }, applications: { includeApplications: ['All'] }, clientAppTypes: ['mobileAppsAndDesktopClients'] } });
+    const { policies } = parseInput(JSON.stringify([a, b]));
+    const r = analyse(policies);
+    check(
+      r.overlaps.some((o) => o.kind === 'overlap-differs') && !r.overlaps.some((o) => o.kind === 'redundant'),
+      'two policies with matching grant controls but different clientAppTypes must not be called redundant',
+    );
+  }
+  {
+    const a = basePolicy({ id: 'a', displayName: 'A' });
+    const b = basePolicy({ id: 'b', displayName: 'B' });
+    const { policies } = parseInput(JSON.stringify([a, b]));
+    const r = analyse(policies);
+    check(r.overlaps.some((o) => o.kind === 'redundant'), 'two policies with fully matching conditions and controls should be called redundant');
+  }
+
+  // --- Input-size limits ---
+  {
+    let threw = false;
+    try {
+      parseInput('x'.repeat(MAX_INPUT_CHARS + 1));
+    } catch (e) {
+      threw = /MB limit/.test(e.message);
+    }
+    check(threw, 'input over the character limit must be rejected before attempting to parse it');
+  }
+  {
+    const many = Array.from({ length: MAX_POLICIES + 1 }, (_, i) => basePolicy({ id: 'p' + i }));
+    let threw = false;
+    try {
+      parseInput(JSON.stringify(many));
+    } catch (e) {
+      threw = /policy limit/.test(e.message);
+    }
+    check(threw, 'a policy count over the limit must be rejected');
+  }
+  {
+    const many = Array.from({ length: MAX_POLICIES_FOR_OVERLAP + 1 }, (_, i) => basePolicy({ id: 'p' + i, displayName: 'p' + i }));
+    const { policies } = parseInput(JSON.stringify(many));
+    const r = analyse(policies);
+    check(r.overlapSkipped === true && r.overlaps.length === 0, 'overlap analysis must be skipped (not silently truncated) above the overlap threshold');
+  }
+
+  // --- Basic malformed-JSON and empty-input handling still work ---
+  {
+    let threw = false;
+    try {
+      parseInput('not json');
+    } catch (e) {
+      threw = /isn.t valid JSON/.test(e.message);
+    }
+    check(threw, 'invalid JSON must raise a clear error');
+  }
+
+  if (failures.length) {
+    throw new Error('CA policy reviewer self-test failed:\n' + failures.map((f) => '  - ' + f).join('\n'));
+  }
+  return true;
+}
+
+if (typeof process !== 'undefined' && process.argv && process.argv.includes('--self-test')) {
+  selfTest();
+  console.log('CA policy reviewer self-test passed (MFA strength, exclusions, scope narrowing, legacy auth, pagination, malformed exports, redundancy, input limits).');
+}
