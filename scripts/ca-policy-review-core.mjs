@@ -167,8 +167,15 @@ function includesAllUsers(p) { return p.includeUsers.includes('All'); }
 function includesAllApps(p) { return p.includeApps.includes('All'); }
 function isBlock(p) { return p.grantControls.includes('block'); }
 
-function hasRecognizedAuthStrength(p) { return p.authStrengthId !== null && p.authStrengthId in AUTH_STRENGTH_NAMES; }
-function hasUnrecognizedAuthStrength(p) { return p.authStrengthId !== null && !(p.authStrengthId in AUTH_STRENGTH_NAMES); }
+// A plain `id in AUTH_STRENGTH_NAMES` check walks the whole prototype chain, not just
+// AUTH_STRENGTH_NAMES' own entries - an id of 'toString', 'constructor' or any other
+// Object.prototype member would wrongly read as "recognised" and grant MFA-equivalent
+// credit it never earned. hasOwnProperty is immune to that; use it everywhere instead.
+function isKnownAuthStrengthId(id) {
+  return typeof id === 'string' && Object.prototype.hasOwnProperty.call(AUTH_STRENGTH_NAMES, id);
+}
+function hasRecognizedAuthStrength(p) { return p.authStrengthId !== null && isKnownAuthStrengthId(p.authStrengthId); }
+function hasUnrecognizedAuthStrength(p) { return p.authStrengthId !== null && !isKnownAuthStrengthId(p.authStrengthId); }
 
 // The full set of distinct things this policy's grant side could be satisfied by -
 // builtInControls plus authenticationStrength (recognised or not, as its own token),
@@ -210,6 +217,9 @@ function targetsRoles(p) { return p.includeRoles.length > 0; }
 const LEGACY_AUTH_TYPES = ['exchangeActiveSync', 'other'];
 function legacyAuthTypesBlocked(p) {
   if (!isBlock(p)) return [];
+  // 'all' in Graph's clientAppTypes enum means every client type, which necessarily
+  // includes both legacy types even though neither literal string appears in the array.
+  if (p.clientAppTypes.includes('all')) return [...LEGACY_AUTH_TYPES];
   return LEGACY_AUTH_TYPES.filter((t) => p.clientAppTypes.includes(t));
 }
 
@@ -224,8 +234,14 @@ function scopeNarrowingNotes(p) {
   if (p.includePlatforms.length && !p.includePlatforms.includes('all')) {
     notes.push(`platforms are limited to ${p.includePlatforms.join(', ')}`);
   }
+  if (p.excludePlatforms.length) {
+    notes.push(`excludes platform(s) ${p.excludePlatforms.join(', ')}`);
+  }
   if (p.includeLocations.length && !p.includeLocations.includes('All')) {
     notes.push(`locations are limited to ${p.includeLocations.join(', ')}`);
+  }
+  if (p.excludeLocations.length) {
+    notes.push(`excludes location(s) ${p.excludeLocations.join(', ')}`);
   }
   if (p.signInRisk.length || p.userRisk.length) {
     notes.push('it only applies at specific sign-in/user risk levels');
@@ -371,7 +387,7 @@ function analyse(policies) {
     }
   } else {
     for (const p of fullyBlocked) {
-      const notes = [userAppScopeNote(p), ...scopeNarrowingNotes(p).filter((n) => !n.startsWith('client app types'))].filter(Boolean);
+      const notes = [userAppScopeNote(p), exclusionNote(p), ...scopeNarrowingNotes(p).filter((n) => !n.startsWith('client app types'))].filter(Boolean);
       if (notes.length) caveats.push(`"${p.name}" fully blocks legacy auth (both types), but ${notes.join('; ')}.`);
     }
   }
@@ -581,6 +597,86 @@ function selfTest() {
     const { policies } = parseInput(JSON.stringify([a, b]));
     const r = analyse(policies);
     check(!r.overlaps.some((o) => o.kind === 'redundant' || o.kind === 'redundant-block'), 'two policies requiring different authentication strengths must not be called redundant just because builtInControls is empty on both');
+  }
+
+  // --- issue #89, case 1: legacy-auth full block with an excluded app gets no caveat ---
+  {
+    const p = basePolicy({
+      conditions: {
+        users: { includeUsers: ['All'] },
+        applications: { includeApplications: ['All'], excludeApplications: ['fictional-app'] },
+        clientAppTypes: ['exchangeActiveSync', 'other'],
+      },
+      grantControls: { operator: 'OR', builtInControls: ['block'] },
+    });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(
+      r.caveats.some((c) => /fully blocks legacy auth/.test(c) && /excludes 1 app/.test(c) && /fictional-app/.test(c)),
+      'a legacy-auth full block that excludes a specific app must surface that exclusion as a caveat (issue #89, case 1)',
+    );
+  }
+
+  // --- issue #89, case 2: MFA-all with an excluded location gets no caveat ---
+  {
+    const p = basePolicy({
+      conditions: {
+        users: { includeUsers: ['All'] },
+        applications: { includeApplications: ['All'] },
+        locations: { includeLocations: ['All'], excludeLocations: ['fictional-location'] },
+      },
+      grantControls: { operator: 'OR', builtInControls: ['mfa'] },
+    });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(
+      r.caveats.some((c) => /excludes location\(s\) fictional-location/.test(c)),
+      'a hard MFA-all policy that excludes a specific location must surface that exclusion as a caveat (issue #89, case 2)',
+    );
+  }
+  // ...and the same for an excluded platform, on its own policy.
+  {
+    const p = basePolicy({
+      conditions: {
+        users: { includeUsers: ['All'] },
+        applications: { includeApplications: ['All'] },
+        platforms: { includePlatforms: ['all'], excludePlatforms: ['fictional-platform'] },
+      },
+      grantControls: { operator: 'OR', builtInControls: ['mfa'] },
+    });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(
+      r.caveats.some((c) => /excludes platform\(s\) fictional-platform/.test(c)),
+      'a hard MFA-all policy that excludes a specific platform must surface that exclusion as a caveat (issue #89, case 2)',
+    );
+  }
+
+  // --- issue #89, case 3: clientAppTypes: ['all'] must count as blocking legacy auth ---
+  {
+    const p = basePolicy({
+      conditions: { users: { includeUsers: ['All'] }, applications: { includeApplications: ['All'] }, clientAppTypes: ['all'] },
+      grantControls: { operator: 'OR', builtInControls: ['block'] },
+    });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(
+      !r.gaps.some((g) => /legacy auth/.test(g)),
+      'clientAppTypes: ["all"] necessarily includes both legacy auth types and must satisfy the legacy-auth-blocked baseline (issue #89, case 3)',
+    );
+  }
+
+  // --- issue #89, case 4: a prototype property name must never be read as a known strength id ---
+  {
+    for (const trickyId of ['toString', 'constructor', 'hasOwnProperty', '__proto__']) {
+      const p = basePolicy({ grantControls: { operator: 'OR', authenticationStrength: { id: trickyId } } });
+      const { policies } = parseInput(JSON.stringify([p]));
+      const r = analyse(policies);
+      check(
+        r.gaps.some((g) => /MFA for all users/.test(g)) && r.caveats.some((c) => /doesn.t recognise/.test(c) && new RegExp(trickyId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(c)),
+        `an authentication strength id of "${trickyId}" must be treated as unknown, never as MFA assurance via prototype-chain lookup (issue #89, case 4)`,
+      );
+    }
   }
 
   // --- Exclusions caveat ---
