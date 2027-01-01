@@ -9,7 +9,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   ogDescription="Plain-English input, live Microsoft Graph conditionalAccessPolicy JSON, the licence tier it needs, and how Conditional Access connects to the rest. A learning tool — nothing is submitted."
   wide
 >
-  <meta slot="head" http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'sha256-6TkwoR0zMNA5Pz/NtgnkSCb9LPpfxO4H7JqGr/3YbMc='; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta slot="head" http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'sha256-M+dPvJd+xDtjxqCczaBfW50X8xPWrpAAWZHtC4euq6U='; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 
   <header>
     <h1>Conditional Access Policy Builder</h1>
@@ -55,8 +55,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <optgroup label="Device &amp; session">
           <option value="require-device">Require compliant or hybrid-joined device</option>
           <option value="mobile-app-protection">Require app protection policy on mobile</option>
-          <option value="unmanaged-contain">Contain unmanaged devices (MFA + short sign-in frequency + no persistent browser)</option>
-          <option value="unmanaged-mdca">Unmanaged browser → block downloads (Defender for Cloud Apps)</option>
+          <option value="unmanaged-contain">Browser sessions on all devices (MFA, 4-hour sign-in frequency, no persistence)</option>
+          <option value="unmanaged-mdca">Browser sessions on all devices (MFA, block downloads with Defender for Cloud Apps)</option>
         </optgroup>
         <optgroup label="Legacy &amp; baseline">
           <option value="block-legacy">Block legacy authentication</option>
@@ -426,7 +426,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <dl>
             <dt>Why</dt><dd>MFA proves <em>who</em>. Device compliance proves the <em>endpoint</em> is patched, encrypted and enrolled. Grant control: compliant device <em>or</em> Hybrid AD joined.</dd>
             <dt>Assumes</dt><dd>Intune (or hybrid join) deployed and compliance policies are meaningful. Without that, this just blocks people.</dd>
-            <dt>Watch out</dt><dd>macOS / Linux, contractors on their own kit (policy 6), kiosk / shared devices. A report-only compliant-device policy triggers repeated certificate prompts on macOS/iOS/Android — exclude those platforms from the report-only version.</dd>
+            <dt>Watch out</dt><dd>macOS / Linux, contractors on their own kit, kiosk / shared devices. A report-only compliant-device policy triggers repeated certificate prompts on macOS/iOS/Android — exclude those platforms from the report-only version.</dd>
             <dt>Rollout</dt><dd>Start with the most sensitive apps (finance, HR, admin portals), expand. Report-only essential.</dd>
           </dl>
         </details>
@@ -434,13 +434,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
 
       <div class="model-policy">
-        <div class="head"><span class="num">06</span><span class="name">Contain unmanaged devices</span><span class="scope">MFA + short sign-in frequency + no persistent browser</span></div>
+        <div class="head"><span class="num">06</span><span class="name">Limit browser sessions on all devices</span><span class="scope">MFA + 4-hour sign-in frequency + no persistent browser</span></div>
         <details><summary>Why / optional add / watch out / rollout</summary>
           <dl>
-            <dt>Why</dt><dd>Don't block BYOD outright, but an unmanaged browser session shouldn't last 90 days or leave refresh tokens on a personal laptop. This contains it.</dd>
-            <dt>Optional add</dt><dd>Conditional Access App Control (Defender for Cloud Apps) to block downloads in-session — keeps data off the device entirely.</dd>
+            <dt>Why</dt><dd>Require MFA, set a four-hour sign-in frequency and prevent persistent browser sessions. This includes managed and unmanaged devices because there is no device filter.</dd>
+            <dt>Optional add</dt><dd>Consider Defender for Cloud Apps download controls for supported apps configured for Conditional Access App Control.</dd>
             <dt>Watch out</dt><dd>On personal (Entra-registered) devices, unlocking the device doesn't satisfy sign-in frequency, so users get prompted on the interval — a few hours, not minutes, and not "every time" without MFA. Turn off "Remember MFA on trusted devices" first.</dd>
-            <dt>Rollout</dt><dd>Report-only, then enforce alongside policy 5.</dd>
+            <dt>Rollout</dt><dd>Start in report-only mode. Check the combined effect with policy 5 before a pilot. Session controls do not override device requirements.</dd>
           </dl>
         </details>
         <button class="model-load" type="button" data-preset="unmanaged-contain">Load into builder →</button>
@@ -648,13 +648,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       licence: "Microsoft Entra ID P1 + Microsoft Intune (for the app protection policy).", doc: DOC + "policy-all-users-device-compliance"
     },
     "unmanaged-mdca": {
-      displayName: "Unmanaged browser — block downloads", clientApps: ["browser"], grant: ["mfa"], cloudAppSecurity: "blockDownloads",
-      scenario: "Someone's on a personal laptop browser. You don't want to block them, but you don't want files leaving either — route the session through Defender for Cloud Apps and block downloads.",
+      displayName: "Browser sessions on all devices — MFA and download blocking", clientApps: ["browser"], grant: ["mfa"], cloudAppSecurity: "blockDownloads",
+      scenario: "This targets browser sign-ins on managed and unmanaged devices. There is no device filter. Require MFA and request download blocking for supported apps configured for Conditional Access App Control.",
       licence: "Microsoft Entra ID P1 + Microsoft Defender for Cloud Apps.", doc: DOC + "concept-conditional-access-session#conditional-access-application-control"
     },
     "unmanaged-contain": {
-      displayName: "Contain unmanaged devices", clientApps: ["browser"], grant: ["mfa"], sifValue: 4, sifType: "hours", persistentBrowser: "never",
-      scenario: "Don't block BYOD outright, but an unmanaged browser session shouldn't last 90 days or leave refresh tokens on a personal laptop. MFA + a short sign-in frequency + no persistent browser contains it.",
+      displayName: "Browser sessions on all devices — MFA, 4-hour sign-in frequency and no persistence", clientApps: ["browser"], grant: ["mfa"], sifValue: 4, sifType: "hours", persistentBrowser: "never",
+      scenario: "This targets browser sign-ins on managed and unmanaged devices. There is no device filter. Require MFA, set a four-hour sign-in frequency and prevent persistent browser sessions. Other device requirements still apply.",
       licence: LIC_P1, doc: DOC + "concept-conditional-access-session"
     },
     "block-legacy": {
