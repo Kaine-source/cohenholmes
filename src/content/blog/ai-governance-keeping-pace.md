@@ -100,5 +100,5 @@ roundtable beats a monologue every time I can actually make one happen.
 
 And if you want a concrete starting point rather than another framework summary, the
 [AI Governance Readiness Check](https://cohenholmes.co.uk/ai-governance-check) on this
-site walks through the same four areas above in about five minutes, entirely in your
+site walks through the same four areas above in about six minutes, entirely in your
 browser, with nothing submitted anywhere.
