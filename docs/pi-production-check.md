@@ -1,20 +1,23 @@
 # Production MCP/blog check — handoff to the Pi monitoring setup
 
-**Current status: not running anywhere yet.** The GitHub Actions version is removed
-(see below for why) and the Pi-side replacement hasn't been installed or tested. Until
-it is, there is no automated check that the live site and the MCP Worker actually
-agree with what was last deployed — that gap is real and should stay visible until
-this handoff is actually picked up, not quietly assumed away.
+**Current status: not running anywhere yet.** The Pi-side check described here hasn't
+been installed or tested. Until it is, there is no automated check that the live site
+and the MCP Worker actually agree with what was last deployed — that gap is real and
+should stay visible until this handoff is actually picked up, not quietly assumed away.
 
-This replaces the GitHub Actions `mcp-health` job that used to run after every deploy.
-That job fetched `https://cohenholmes.co.uk/blog/` straight from a GitHub-hosted runner
-and got a 403 on its very first production run (31 Dec 2026) — the same symptom
+**The GitHub Actions `mcp-health` job is still in `deploy.yml`, unchanged, and still
+runs after every deploy — it has deliberately NOT been removed.** It fetches
+`https://cohenholmes.co.uk/blog/` straight from a GitHub-hosted runner and has gotten a
+403 on every production run since its first one (31 Dec 2026) — the same symptom
 documented in issue #65, where the old `uptime.yml` monitor hit the identical wall
 fetching `/`. Nothing on the Cloudflare side has knowingly changed since; the working
 theory, not yet confirmed in the Cloudflare dashboard, is that Cloudflare's own
 bot/security protection treats GitHub Actions' datacenter IPs the same way it treats
 any other non-residential visitor. The Pi's monitoring already runs from a residential
-IP and isn't affected, which is why this check belongs there instead.
+IP and isn't affected, which is why the check described below belongs there instead —
+**but this is an additional, independent check, running alongside `mcp-health`, not a
+replacement of that job.** Whether to eventually retire `mcp-health` once the Pi-side
+check is actually installed and proven is a separate decision, not made here.
 
 **Nothing here is wired up yet.** This is the handoff only — the actual cron/script
 install on the Pi, and any Cloudflare-side change, is a separate, reviewed step.
@@ -30,14 +33,20 @@ workflow writes `dist/expected-content.json`:
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "commit": "<full 40-char sha>",
   "runId": "<the GitHub Actions run id that produced this>",
+  "runAttempt": "<the run's attempt number, as a string>",
   "builtAt": "<ISO-8601 timestamp>",
   "title": "...",
   "link": "https://cohenholmes.co.uk/blog/.../"
 }
 ```
+
+(`runAttempt` is new in schema version 2 - see "Binding evidence to an exact run,
+attempt and SHA" below for why a run id alone isn't specific enough. A v1 manifest,
+missing that field, is rejected outright by a v2-aware validator, not upgraded in
+place - see validateManifest() in check-production-mcp.mjs.)
 
 `schemaVersion` is pinned rather than assumed — a consumer built against a
 different shape should refuse outright rather than silently misread a field that
@@ -68,10 +77,9 @@ to catch that with, and reported healthy.
 The fix is independence: get the expected content from a source that doesn't
 depend on what the live site currently happens to be serving. The artifact is
 that source — it's attached to a specific, independently-identifiable workflow
-run (found via the Actions API, by asking "what's the most recent run with
-`status=success`?", never by asking the live site about itself). Comparing the
-live manifest against the artifact, rather than trusting the live manifest on
-its own, is what actually catches a stale deployment.
+run, found via the Actions API. Comparing the live manifest against the
+artifact, rather than trusting the live manifest on its own, is what actually
+catches a stale deployment.
 
 (A version before *that* had the Pi check out the commit named in a separate
 `deployed-commit.txt` and rebuild it locally, with a guard that cross-checked
@@ -80,6 +88,36 @@ same underlying weakness as the first version above: matching *some* run's head
 SHA doesn't guarantee *that specific run's* Pages deploy step succeeded, only
 that a run with that head commit existed. Both are superseded by the
 artifact-based design here.)
+
+### Binding evidence to an exact run, attempt and SHA
+
+Getting the independent source right took two more rounds of review, both of
+which Dot reproduced against the actual check script — worth recording here so
+the reasoning isn't lost:
+
+1. **"What's the most recent run with `status=success`?" is the wrong question.**
+   A workflow run's overall status reflects *every* job in it, including
+   `mcp-health` — which, as described above, is still present and still fails on
+   every real run. So a naive `status=success` filter never matches any recent
+   run at all, and silently lands on some much older, unrelated success instead.
+   The fix: ask for the **deploy job's own conclusion** specifically (its latest
+   attempt), scanning a bounded window of recent runs newest-first, never the
+   run's overall status. See `selectLatestSuccessfulRun()` /
+   `getDeployJobConclusion()` in `scripts/pi-production-monitor.mjs`.
+2. **Finding the right run isn't enough — the artifact has to prove it's actually
+   *for* that run.** An earlier version selected a run, fetched "the artifact for
+   that run", and trusted whatever commit/runId the manifest *inside* the
+   artifact claimed, without ever checking those against the run it was
+   supposedly fetched for. A mislabelled, stale, or otherwise wrong artifact
+   would have passed silently. The fix: after fetching a manifest — from a fresh
+   download **or from the local cache** — its own `runId`, `runAttempt` and
+   `commit` are asserted to match the independently-selected run's, not just
+   assumed. See `assertManifestMatchesSelectedRun()`, called on both paths.
+
+Both gaps had synthetic regressions reproducing them added to `--self-test`
+(along with a case for a run whose deploy job succeeded but which has no
+artifact at all — the check must fail closed on *that* run's missing evidence,
+never silently fall back to an older run's).
 
 ## What the check needs to do
 
@@ -107,22 +145,35 @@ unreachable — **the check fails closed on all of these**, never falling back t
 - the live blog index or the MCP Worker don't match the artifact's `{title, link}`
 - no `GITHUB_TOKEN` is set
 
-Internally, it does this in order: ask GitHub which `deploy.yml` run on `main`
-was most recently `status=success`; fetch *that run's* `expected-content-manifest`
+Internally, it does this in order: scan a bounded window (20) of the most recent
+`deploy.yml` runs on `main`, newest first, checking each run's **deploy job's
+own conclusion** (never the run's overall status — see "Binding evidence..."
+above) until one succeeded; fetch *that run's* `expected-content-manifest`
 artifact (a zip — the script shells out to `unzip`, present by default on
-virtually every Linux distribution including Raspberry Pi OS); validate it;
-compare it against the live `expected-content.json`; then feed the artifact's
-`{title, link}` into the same live blog/MCP check `check-production-mcp.mjs`'s
-`mcp-health` job already uses (`check()`, reused via import, not duplicated).
+virtually every Linux distribution including Raspberry Pi OS); validate it
+against the manifest schema *and* against the selected run's own identity
+(runId/runAttempt/commit — see above); compare it against the live
+`expected-content.json`; then feed the artifact's `{title, link}` into the same
+live blog/MCP check `check-production-mcp.mjs`'s `mcp-health` job already uses
+(`check()`, reused via import, not duplicated).
 
 **Caching**: the artifact is only re-fetched when the independently-selected
 "latest successful run" changes — a local cache entry is bound to the exact
-run ID it came from, and is never reused once a newer successful run exists. A
-cache entry that fails its own validation (tampered, corrupted, wrong schema
-version) is treated as broken evidence and fails closed rather than silently
-falling back to an unbound fresh fetch. Override the cache location with
-`PI_MONITOR_CACHE_PATH` if the default (a file under the OS temp directory)
-isn't suitable.
+run ID it came from, and is never reused once a newer successful run exists.
+Reading a cache hit still runs the full identity check above (a relabelled or
+tampered entry doesn't get to skip it just because its outer key matches), and
+a cache entry that fails either that check or its own schema validation is
+treated as broken evidence and fails closed rather than silently falling back
+to an unbound fresh fetch. The cache file itself is written atomically (a temp
+file, then renamed into place — never a reader sees a partial write) and with
+owner-only permissions (`0600`), not left world-readable in a shared temp
+directory. Override its location with `PI_MONITOR_CACHE_PATH` if the default
+(a file under the OS temp directory) isn't suitable.
+
+**Bounded I/O throughout**: every GitHub API call carries a timeout, the run
+scan is capped at 20 runs, and the artifact download itself is capped at 5MB
+(the real manifest is a few hundred bytes — anything near that cap is already
+very wrong, and this is refused rather than processed).
 
 Run `node scripts/pi-production-monitor.mjs --self-test` any time to sanity-check
 the logic itself — fully offline, no network, no subprocess, no real files. It
@@ -173,19 +224,21 @@ whatever runs on the Pi — a separate credential/secret decision, not made here
 - No cron, systemd timer, or script is installed on the Pi by this PR.
 - No live verification is currently running anywhere — see the status note at the top.
 - The check itself now needs a `GITHUB_TOKEN` (Actions read access) to independently
-  select the latest successful run and fetch its artifact — this is new compared to
-  the previous (superseded) design, and is the point: that API call is exactly the
-  independent source of truth that catches a stale deployment. The separate
-  issue-reporting flow below needs its own, differently-scoped token (`issues: write`).
+  select the latest successful deploy *job* (never the run's overall status — see
+  above) and fetch its artifact — this is new compared to the previous (superseded)
+  design, and is the point: those API calls are exactly the independent source of
+  truth that catches a stale deployment. The separate issue-reporting flow below
+  needs its own, differently-scoped token (`issues: write`).
 
 ## Suggested schedule
 
 Short-interval polling (e.g. every 15 minutes, matching the old monitor's cadence) is
-still reasonable: the check makes a handful of GitHub API calls (list runs, list
-artifacts, and — only when the selected run changes, thanks to the SHA-bound cache —
-one artifact download) plus the same two live fetches as before. A few calls every 15
-minutes is nowhere near a normal GitHub API rate limit for an authenticated token (the
-artifact download itself is skipped entirely on a cache hit, which is the common case
-between deploys). Deploy-triggered timing would still need the Pi to watch this
+still reasonable: in the common case (the newest run's deploy job already succeeded,
+matching the cached run) the check makes one runs-list call, one jobs call, and two
+live fetches — the artifact listing and download are skipped entirely on a cache hit.
+Worst case (scanning back through several runs to find a successful deploy job, or a
+genuinely new run) adds a handful more bounded, timed-out API calls; even at the
+20-run scan cap this is nowhere near a normal GitHub API rate limit for an
+authenticated token. Deploy-triggered timing would still need the Pi to watch this
 repo's deploys some other way — worth doing later, not required for this to be useful
 from day one.
