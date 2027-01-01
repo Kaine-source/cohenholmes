@@ -109,6 +109,18 @@ assert(
 );
 assert(index.includes('application/rss+xml'), 'Homepage is missing the RSS <link rel="alternate"> tag (BaseLayout wiring)');
 
+// sitemap.xml is generated from the same blog collection at build time (src/pages/sitemap.xml.js)
+// rather than hand-maintained - this is the regression test that keeps it honest: every published
+// post must appear exactly once, and nothing else (a draft leaking in would inflate this count,
+// same as a published post silently dropping out would deflate it).
+assert(sitemap.startsWith('<?xml version="1.0" encoding="UTF-8"?>'), 'sitemap.xml must start with a valid XML declaration');
+assert(sitemap.includes('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'), 'sitemap.xml must be a valid sitemap');
+const sitemapPostUrlCount = (sitemap.match(/<loc>https:\/\/cohenholmes\.co\.uk\/blog\/[^<]+<\/loc>/g) || []).length;
+assert(
+  sitemapPostUrlCount === publishedPostCount,
+  `sitemap.xml lists ${sitemapPostUrlCount} post URL(s) but the blog index lists ${publishedPostCount} published post(s) — they must match (a draft leaking in, or a published post missing, would both show up here)`
+);
+
 // Each of these two tools is a real templated Astro page, not a public/ passthrough, so
 // there's no byte-identity source to compare against — what actually matters is self-
 // consistency: the inline script's own hash must match what the page's own CSP meta tag
