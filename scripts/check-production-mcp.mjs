@@ -1,35 +1,3 @@
-// Compares the production build's newest post against the live public blog
-// index and the public MCP Worker's `get_latest_post` response. Catches the
-// case where the Worker (which reads RSS) goes stale even though Pages is
-// serving the new build fine.
-//
-// Three modes:
-//   --self-test           offline regression cases, safe to run anywhere
-//   --expected <built index.html> [--write-manifest <path> --commit <sha>]
-//                          print/record the build's own latest post; with
-//                          --write-manifest, also writes {commit, title, link}
-//                          to <path> - used by deploy.yml to produce the
-//                          public expected-content manifest (see below)
-//   (no args)              live check; needs EXPECTED_LATEST_POST set to the
-//                          {title, link} JSON from the manifest below
-//
-// Deliberately NOT run from GitHub Actions for the live-check mode: a
-// GitHub-hosted runner fetching the production domain gets a 403 (see issue
-// #65 and docs/pi-production-check.md) — almost certainly Cloudflare's own
-// bot/security protection treating the runner's datacenter IP like any other
-// non-residential visitor. The live check is meant to run from the Pi
-// monitoring setup instead (not yet installed or tested there — see
-// docs/pi-production-check.md), which already has a residential IP.
-//
-// What the deploy workflow does instead: right after a successful build, in
-// the same job that then performs the Pages deploy, it writes a small public
-// manifest (dist/expected-content.json, deployed alongside the site) recording
-// the exact commit and the exact {title, link} that build produced. Because
-// that file only ever reaches production as part of a deploy job whose Pages
-// deploy step itself succeeded, fetching it from the live site is already
-// proof of a successful deployment - no separate check against GitHub's
-// Actions history is needed before trusting it. See docs/pi-production-check.md
-// for the full contract and how the Pi-side check is meant to use it.
 import assert from 'node:assert/strict';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -37,6 +5,24 @@ import { setTimeout as delay } from 'node:timers/promises';
 const SITE = 'https://cohenholmes.co.uk';
 const MCP = 'https://cohenholmes-blog-mcp.kaine-cohen.workers.dev/mcp';
 const PROTOCOL = '2025-03-26';
+const MANIFEST_SCHEMA_VERSION = 1;
+
+// The expected-content manifest is published both publicly (dist/expected-content.json,
+// served at SITE/expected-content.json) and as a GitHub Actions artifact attached to the
+// exact run that produced it - whoever consumes either copy should validate it just as
+// strictly as the producer does before trusting a single field. schemaVersion is pinned
+// rather than assumed, since a consumer built against an older or newer shape should
+// refuse rather than silently misread a field that moved or changed meaning.
+function validateManifest(m) {
+  assert(m && typeof m === 'object' && !Array.isArray(m), 'manifest must be a JSON object');
+  assert(m.schemaVersion === MANIFEST_SCHEMA_VERSION, `manifest schemaVersion must be ${MANIFEST_SCHEMA_VERSION}, got ${JSON.stringify(m.schemaVersion)}`);
+  assert(typeof m.commit === 'string' && /^[0-9a-f]{40}$/.test(m.commit), 'manifest commit must be a 40-character hex SHA');
+  assert(typeof m.runId === 'string' && m.runId.length > 0, 'manifest runId must be a non-empty string');
+  assert(typeof m.builtAt === 'string' && !Number.isNaN(Date.parse(m.builtAt)), 'manifest builtAt must be a valid ISO-8601 timestamp');
+  assert(typeof m.title === 'string' && m.title.length > 0, 'manifest title must be a non-empty string');
+  assert(typeof m.link === 'string' && m.link.startsWith(SITE + '/'), `manifest link must be an absolute URL under ${SITE}`);
+  return m;
+}
 
 function latestFromIndex(html) {
   // The Astro blog index renders published posts in descending date order.
@@ -140,7 +126,37 @@ async function check(expected, fetcher = fetch) {
   assert.deepEqual(mcpLatest, expected, 'MCP is reachable but returned the wrong latest title or URL: expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(mcpLatest));
 }
 
+function testValidateManifest() {
+  const valid = {
+    schemaVersion: MANIFEST_SCHEMA_VERSION,
+    commit: 'a'.repeat(40),
+    runId: '123456',
+    builtAt: new Date().toISOString(),
+    title: 'A post',
+    link: SITE + '/blog/a-post/',
+  };
+  validateManifest(valid); // must not throw
+
+  const breaks = {
+    'schemaVersion must be 1': { ...valid, schemaVersion: 2 },
+    'schemaVersion must be 1 when missing': (() => { const { schemaVersion, ...rest } = valid; return rest; })(),
+    'commit must be 40 hex chars': { ...valid, commit: 'not-a-sha' },
+    'commit must be 40 hex chars when short': { ...valid, commit: 'abc123' },
+    'runId must be non-empty': { ...valid, runId: '' },
+    'runId must be a string': { ...valid, runId: 123456 },
+    'builtAt must be a valid date': { ...valid, builtAt: 'not-a-date' },
+    'title must be non-empty': { ...valid, title: '' },
+    'link must be under SITE': { ...valid, link: 'https://evil.example/blog/a-post/' },
+  };
+  for (const [label, broken] of Object.entries(breaks)) {
+    assert.throws(() => validateManifest(broken), undefined, 'validateManifest should reject: ' + label);
+  }
+  assert.throws(() => validateManifest(null), /must be a JSON object/);
+  assert.throws(() => validateManifest([valid]), /must be a JSON object/);
+}
+
 async function selfTest() {
+  testValidateManifest();
   const template = (slug, title) => '<a class="title-link" href="/blog/' + slug + '/" data-astro-cid-example><span>date</span><h2>' + title + '</h2></a>';
   const index = template('new', 'A &amp; B&#39;s') + template('old', 'Older');
   const expected = { link: SITE + '/blog/new/', title: "A & B's" };
@@ -184,29 +200,30 @@ const [mode, builtIndex] = args;
 if (mode === '--self-test') {
   await selfTest();
 } else if (mode === '--expected') {
-  const expected = latestFromIndex(readFileSync(builtIndex, 'utf8'));
-  const json = JSON.stringify(expected);
+  const latest = latestFromIndex(readFileSync(builtIndex, 'utf8'));
+  const expected = JSON.stringify(latest);
 
   const manifestFlag = args.indexOf('--write-manifest');
   if (manifestFlag !== -1) {
     const manifestPath = args[manifestFlag + 1];
     const commitFlag = args.indexOf('--commit');
+    const runIdFlag = args.indexOf('--run-id');
     const commit = commitFlag !== -1 ? args[commitFlag + 1] : null;
+    const runId = runIdFlag !== -1 ? args[runIdFlag + 1] : null;
     assert(manifestPath, '--write-manifest needs a path');
-    assert(commit, '--write-manifest also needs --commit <sha>');
-    writeFileSync(manifestPath, JSON.stringify({ commit, ...expected }, null, 2) + '\n');
+    assert(commit && runId, '--write-manifest also needs --commit <sha> and --run-id <id>');
+    const manifest = validateManifest({
+      schemaVersion: MANIFEST_SCHEMA_VERSION,
+      commit,
+      runId,
+      builtAt: new Date().toISOString(),
+      ...latest,
+    });
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
   }
 
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'latest=' + json + '\n');
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-      '### This deploy\n\nLatest post in the build: **' + expected.title + '** → ' + expected.link +
-      '\n\n**Live verification status: not currently running anywhere.** The expected-content ' +
-      'manifest this deploy publishes (see docs/pi-production-check.md) is meant to move to the ' +
-      'Pi monitoring setup, but that hasn\'t been installed or tested yet — this deploy has no ' +
-      'automated check that the live site or MCP Worker actually serve it.\n');
-  }
-  if (!process.env.GITHUB_OUTPUT && !process.env.GITHUB_STEP_SUMMARY) console.log(json);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'latest=' + expected + '\n');
+  else console.log(expected);
 } else {
   const expected = JSON.parse(process.env.EXPECTED_LATEST_POST ?? 'null');
   assert(expected?.title && expected?.link, 'Missing latest post from the deployed build');
