@@ -67,6 +67,38 @@ function looksLikePolicy(raw) {
   return 'conditions' in raw || 'grantControls' in raw || 'sessionControls' in raw || 'displayName' in raw || 'state' in raw;
 }
 
+function isNonEmptyValue(v) {
+  if (v === null || v === undefined) return false;
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === 'object') return Object.keys(v).length > 0;
+  if (typeof v === 'string') return v.length > 0;
+  return !!v;
+}
+
+// Everything under conditions/conditions.applications this tool actually reads into
+// normalisePolicy's output. Anything else present and non-empty - an applicationFilter,
+// conditions.clientApplications (workload-identity/service-principal targeting, a whole
+// separate scope dimension from conditions.users), conditions.insiderRiskLevels,
+// conditions.authenticationFlows, or any future Graph field - could narrow, broaden or
+// otherwise change what a policy actually covers in a way this tool's includeUsers/
+// includeApps-based reasoning can't see. Better to say so than to quietly reason from an
+// incomplete picture.
+const RECOGNIZED_CONDITION_KEYS = new Set(['users', 'applications', 'clientAppTypes', 'platforms', 'locations', 'signInRiskLevels', 'userRiskLevels', 'devices']);
+const RECOGNIZED_APPLICATION_KEYS = new Set(['includeApplications', 'excludeApplications', 'includeUserActions', 'includeAuthenticationContextClassReferences']);
+
+function unsupportedConditionKeys(raw) {
+  const conditions = raw.conditions || {};
+  const keys = [];
+  for (const key of Object.keys(conditions)) {
+    if (!RECOGNIZED_CONDITION_KEYS.has(key) && isNonEmptyValue(conditions[key])) keys.push(`conditions.${key}`);
+  }
+  const apps = conditions.applications || {};
+  for (const key of Object.keys(apps)) {
+    if (!RECOGNIZED_APPLICATION_KEYS.has(key) && isNonEmptyValue(apps[key])) keys.push(`conditions.applications.${key}`);
+  }
+  return keys;
+}
+
 function normalisePolicy(raw, index) {
   const conditions = raw.conditions || {};
   const users = conditions.users || {};
@@ -102,6 +134,7 @@ function normalisePolicy(raw, index) {
     authStrengthId: extractAuthStrengthId(grant),
     hasSessionControls: !!(raw.sessionControls && Object.keys(raw.sessionControls).length),
     looksIncomplete: !looksLikePolicy(raw),
+    unsupportedConditions: unsupportedConditionKeys(raw),
   };
 }
 
@@ -249,6 +282,11 @@ function scopeNarrowingNotes(p) {
   if (p.hasDeviceFilter) {
     notes.push('it has a device filter rule this tool can\u2019t evaluate');
   }
+  if (p.unsupportedConditions.length) {
+    notes.push(
+      `it also sets ${p.unsupportedConditions.join(', ')}, which this tool doesn\u2019t parse \u2014 treat the scope shown here as potentially narrower or different, not confirmed`,
+    );
+  }
   return notes;
 }
 
@@ -321,6 +359,7 @@ function sameControls(a, b) {
 // over the same scope are NOT actually redundant - they apply to different contexts.
 function conditionsRoughlyMatch(a, b) {
   if (a.hasDeviceFilter || b.hasDeviceFilter) return false; // can't compare an opaque filter rule
+  if (a.unsupportedConditions.length || b.unsupportedConditions.length) return false; // ditto for an applicationFilter, clientApplications, etc.
   return (
     sortedEqual(a.clientAppTypes, b.clientAppTypes) &&
     sortedEqual(a.includePlatforms, b.includePlatforms) &&
@@ -335,6 +374,7 @@ function conditionsRoughlyMatch(a, b) {
 function conditionDifferenceNote(a, b) {
   const dims = [];
   if (a.hasDeviceFilter || b.hasDeviceFilter) dims.push('a device filter rule this tool can\u2019t compare');
+  if (a.unsupportedConditions.length || b.unsupportedConditions.length) dims.push('conditions this tool doesn\u2019t parse');
   if (!sortedEqual(a.clientAppTypes, b.clientAppTypes)) dims.push('client app types');
   if (!sortedEqual(a.includePlatforms, b.includePlatforms) || !sortedEqual(a.excludePlatforms, b.excludePlatforms)) dims.push('platforms');
   if (!sortedEqual(a.includeLocations, b.includeLocations) || !sortedEqual(a.excludeLocations, b.excludeLocations)) dims.push('locations');
@@ -679,6 +719,49 @@ function selfTest() {
     }
   }
 
+  // --- Unsupported scope condition: an application filter alongside "all apps" ---
+  {
+    const p = basePolicy({
+      conditions: {
+        users: { includeUsers: ['All'] },
+        applications: { includeApplications: ['All'], applicationFilter: { mode: 'include', rule: 'tags.contains("finance")' } },
+      },
+      grantControls: { operator: 'OR', builtInControls: ['mfa'] },
+    });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(
+      r.caveats.some((c) => /conditions\.applications\.applicationFilter/.test(c)),
+      'an applicationFilter alongside includeApplications: ["All"] must be flagged as a caveat, not silently treated as unrestricted coverage',
+    );
+  }
+
+  // --- Unsupported scope condition: workload-identity targeting via clientApplications ---
+  {
+    const p = basePolicy({
+      conditions: { users: { includeUsers: ['All'] }, clientApplications: { includeServicePrincipals: ['All'] }, applications: { includeApplications: ['All'] } },
+      grantControls: { operator: 'OR', builtInControls: ['mfa'] },
+    });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(
+      r.caveats.some((c) => /conditions\.clientApplications/.test(c)),
+      'a policy scoping by conditions.clientApplications (workload identity / service principal targeting) must be flagged, since this tool never reads that into includeUsers',
+    );
+  }
+
+  // --- Redundancy must not be claimed when either policy has an unsupported condition ---
+  {
+    const a = basePolicy({ id: 'a', displayName: 'A', conditions: { users: { includeUsers: ['All'] }, applications: { includeApplications: ['All'], applicationFilter: { mode: 'include', rule: 'x' } } } });
+    const b = basePolicy({ id: 'b', displayName: 'B', conditions: { users: { includeUsers: ['All'] }, applications: { includeApplications: ['All'] } } });
+    const { policies } = parseInput(JSON.stringify([a, b]));
+    const r = analyse(policies);
+    check(
+      !r.overlaps.some((o) => o.kind === 'redundant' || o.kind === 'redundant-block'),
+      'an applicationFilter on either side of an overlap must rule out a redundant classification',
+    );
+  }
+
   // --- Exclusions caveat ---
   {
     const p = basePolicy({ conditions: { users: { includeUsers: ['All'], excludeUsers: ['u1', 'u2'] }, applications: { includeApplications: ['All'] } }, grantControls: { operator: 'OR', builtInControls: ['mfa'] } });
@@ -835,5 +918,5 @@ function selfTest() {
 
 if (typeof process !== 'undefined' && process.argv && process.argv.includes('--self-test')) {
   selfTest();
-  console.log('CA policy reviewer self-test passed (MFA strength, authentication strength (recognised + unknown, both JSON shapes), identity/app exclusions, scope narrowing, narrow-scope legacy-auth coverage, legacy auth completeness, pagination, malformed exports, redundancy, input limits).');
+  console.log('CA policy reviewer self-test passed (MFA strength, authentication strength (recognised + unknown, both JSON shapes), unsupported scope conditions, identity/app/location/platform exclusions, scope narrowing, narrow-scope legacy-auth coverage, legacy auth completeness, pagination, malformed exports, redundancy, input limits).');
 }
