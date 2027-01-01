@@ -23,7 +23,7 @@ const pageScript = coreSource + '\n' + uiSource;
   ogDescription="Paste a sanitised Graph conditionalAccessPolicy export, get a report on overlaps, exclusions and coverage gaps — nothing is uploaded, nothing connects to a tenant."
   wide
 >
-  <meta slot="head" http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'sha256-k1z+qIsF1XzH01+9s/kkreb3SsjTl6s5+oHUPvq/gFA='; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta slot="head" http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'sha256-Mjpw24xe4NjrHKReLgbiUkXPjpW0RQbVgUzhxbheIrk='; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 
   <header>
     <h1>Conditional Access Policy Set Reviewer</h1>
@@ -52,6 +52,14 @@ const pageScript = coreSource + '\n' + uiSource;
       <strong>This is a reading aid, not an audit.</strong> Treat every finding below as "worth a
       second look", not as a verdict — you know the tenant, the exclusions you meant, and the ones
       you didn't.
+    </p>
+    <p class="disclaimer">
+      <strong>Indicator, not assurance.</strong> Every finding below describes what the pasted JSON
+      declares, not what actually happens in your tenant at sign-in time — group membership, dynamic
+      group rules, named-location contents and real role assignments all live outside this export. A
+      "confirmed gap" means the data shows no policy doing that, not that it definitely isn't enforced
+      some other way; a "worth checking" caveat means the data doesn't let this tool call it either
+      way. Neither is a substitute for testing the policy in report-only mode against a real sign-in.
     </p>
   </header>
 

@@ -186,9 +186,37 @@ function scopeNarrowingNotes(p) {
 }
 
 function exclusionNote(p) {
-  const all = [...p.excludeUsers, ...p.excludeGroups, ...p.excludeRoles, ...p.excludeGuests];
-  if (all.length === 0) return null;
-  return `excludes ${all.length} id(s) (${all.join(', ')}) \u2014 confirm that\u2019s a deliberate, narrow exception`;
+  const identity = [...p.excludeUsers, ...p.excludeGroups, ...p.excludeRoles, ...p.excludeGuests];
+  const parts = [];
+  if (identity.length) {
+    parts.push(`excludes ${identity.length} id(s) (${identity.join(', ')})`);
+  }
+  if (p.excludeApps.length) {
+    parts.push(`excludes ${p.excludeApps.length} app(s) (${p.excludeApps.join(', ')}) from its scope`);
+  }
+  if (parts.length === 0) return null;
+  return parts.join('; ') + ' \u2014 confirm that\u2019s a deliberate, narrow exception';
+}
+
+// For a policy credited with satisfying an "all users / all apps"-style baseline,
+// notes when its REAL scope is actually narrower than that - e.g. legacy-auth
+// blocking is only meaningful tenant-wide if it isn't quietly limited to one user
+// and one app. Returns null when the policy genuinely covers all users and all apps.
+function userAppScopeNote(p) {
+  if (includesAllUsers(p) && includesAllApps(p)) return null;
+  const userBits = [];
+  if (!includesAllUsers(p)) {
+    if (p.includeUsers.length) userBits.push(`${p.includeUsers.length} named user(s)`);
+    if (p.includeGroups.length) userBits.push(`${p.includeGroups.length} group(s)`);
+    if (p.includeRoles.length) userBits.push(`${p.includeRoles.length} role(s)`);
+    if (userBits.length === 0) userBits.push('no users at all (per this export)');
+  }
+  const appBits = [];
+  if (!includesAllApps(p)) {
+    appBits.push(p.includeApps.length ? `${p.includeApps.length} named app(s)` : 'no apps at all (per this export)');
+  }
+  const scope = [...userBits, ...appBits].join(' and ');
+  return `it only targets ${scope} (not "All") \u2014 this is nowhere near tenant-wide coverage by itself`;
 }
 
 function setOverlaps(a, b) { return a.some((v) => b.includes(v)); }
@@ -283,8 +311,8 @@ function analyse(policies) {
     }
   } else {
     for (const p of fullyBlocked) {
-      const notes = scopeNarrowingNotes(p).filter((n) => !n.startsWith('client app types'));
-      if (notes.length) caveats.push(`"${p.name}" fully blocks legacy auth, but ${notes.join('; ')}.`);
+      const notes = [userAppScopeNote(p), ...scopeNarrowingNotes(p).filter((n) => !n.startsWith('client app types'))].filter(Boolean);
+      if (notes.length) caveats.push(`"${p.name}" fully blocks legacy auth (both types), but ${notes.join('; ')}.`);
     }
   }
 
@@ -444,6 +472,39 @@ function selfTest() {
     check(r.caveats.some((c) => /client app types/.test(c)), 'narrow clientAppTypes must be surfaced as a caveat on an all-users-MFA claim');
   }
 
+  // --- App exclusion caveat (MFA-all otherwise satisfied) ---
+  {
+    const p = basePolicy({
+      conditions: { users: { includeUsers: ['All'] }, applications: { includeApplications: ['All'], excludeApplications: ['finance-app-id'] } },
+      grantControls: { operator: 'OR', builtInControls: ['mfa'] },
+    });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(
+      r.caveats.some((c) => /excludes 1 app/.test(c) && /finance-app-id/.test(c)),
+      'a hard MFA-all-users/apps policy that excludes a specific app must surface that exclusion as a caveat, not pass silently',
+    );
+  }
+
+  // --- Narrow user/app scope caveat (legacy-auth fully blocked, but only for one user/app) ---
+  {
+    const p = basePolicy({
+      conditions: {
+        users: { includeUsers: ['single-user-id'] },
+        applications: { includeApplications: ['single-app-id'] },
+        clientAppTypes: ['exchangeActiveSync', 'other'],
+      },
+      grantControls: { operator: 'OR', builtInControls: ['block'] },
+    });
+    const { policies } = parseInput(JSON.stringify([p]));
+    const r = analyse(policies);
+    check(
+      r.caveats.some((c) => /fully blocks legacy auth/.test(c) && /1 named user/.test(c) && /1 named app/.test(c) && /not "All"/.test(c)),
+      'a policy that fully blocks legacy auth but only targets one user and one app must warn that coverage isn\u2019t tenant-wide',
+    );
+    check(!r.gaps.some((g) => /legacy auth/.test(g)), 'a narrowly-scoped full legacy-auth block is still a caveat, not a confirmed gap - the policy genuinely does block both types');
+  }
+
   // --- Legacy auth full vs partial ---
   {
     const p = basePolicy({ conditions: { users: { includeUsers: ['All'] }, applications: { includeApplications: ['All'] }, clientAppTypes: ['exchangeActiveSync'] }, grantControls: { operator: 'OR', builtInControls: ['block'] } });
@@ -551,5 +612,5 @@ function selfTest() {
 
 if (typeof process !== 'undefined' && process.argv && process.argv.includes('--self-test')) {
   selfTest();
-  console.log('CA policy reviewer self-test passed (MFA strength, exclusions, scope narrowing, legacy auth, pagination, malformed exports, redundancy, input limits).');
+  console.log('CA policy reviewer self-test passed (MFA strength, identity/app exclusions, scope narrowing, narrow-scope legacy-auth coverage, legacy auth completeness, pagination, malformed exports, redundancy, input limits).');
 }
