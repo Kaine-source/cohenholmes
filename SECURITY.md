@@ -1,6 +1,6 @@
 # Security policy
 
-This repository holds a personal site (cohenholmes.co.uk, static Astro site on Cloudflare Pages), a small MCP server, and a Cloudflare Worker (`comments-worker`) behind the blog's comment form. There's no user data of real consequence here, but reports are still welcome.
+This repository holds a personal site (cohenholmes.co.uk, static Astro site on Cloudflare Pages), a small MCP server, and a Cloudflare Worker (`comments-worker`) behind the blog's comment form. `comments-worker` processes commenter-submitted names and messages, and a hashed IP address for rate-limiting — real personal data, even at this scale — so reports affecting it are treated with the same seriousness as anything else here.
 
 ## Reporting a vulnerability
 
