@@ -81,8 +81,10 @@ domain gets a 403 — so it's planned to move to the Pi monitoring setup instead
 `docs/pi-production-check.md` at the repo root for the full handoff and the
 reasoning). **That Pi-side check is not installed or running yet;** until it is,
 nothing automated compares the live site or MCP Worker against what's actually
-deployed. The deploy workflow still records the build's own latest post in its run
-summary for visibility, which is as far as the automation currently goes.
+deployed. The deploy workflow does publish `expected-content.json` (the exact
+`{commit, title, link}` that build produced) alongside the site on every deploy, so
+the Pi-side check, once installed, won't need to rebuild the site itself to know
+what to compare against — see `docs/pi-production-check.md` for the contract.
 
 Run the check's offline regression cases from the repository root with
 `node scripts/check-production-mcp.mjs --self-test`.

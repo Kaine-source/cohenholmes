@@ -5,24 +5,33 @@
 //
 // Three modes:
 //   --self-test           offline regression cases, safe to run anywhere
-//   --expected <built index.html>   print/record the build's own latest post
+//   --expected <built index.html> [--write-manifest <path> --commit <sha>]
+//                          print/record the build's own latest post; with
+//                          --write-manifest, also writes {commit, title, link}
+//                          to <path> - used by deploy.yml to produce the
+//                          public expected-content manifest (see below)
 //   (no args)              live check; needs EXPECTED_LATEST_POST set to the
-//                          JSON `--expected` printed, e.g. from the Pi's own
-//                          local build of the same commit that's deployed
+//                          {title, link} JSON from the manifest below
 //
 // Deliberately NOT run from GitHub Actions for the live-check mode: a
 // GitHub-hosted runner fetching the production domain gets a 403 (see issue
 // #65 and docs/pi-production-check.md) — almost certainly Cloudflare's own
 // bot/security protection treating the runner's datacenter IP like any other
-// non-residential visitor. The deploy workflow still runs `--expected` right
-// after deploying, purely to record what shipped in the run's own summary;
-// nothing in CI consumes that value anymore. The live check is meant to run
-// from the Pi monitoring setup instead (not yet installed or tested there —
-// see docs/pi-production-check.md for current status), which already has a
-// residential IP
-// and an established pattern for this (see docs/pi-production-check.md).
+// non-residential visitor. The live check is meant to run from the Pi
+// monitoring setup instead (not yet installed or tested there — see
+// docs/pi-production-check.md), which already has a residential IP.
+//
+// What the deploy workflow does instead: right after a successful build, in
+// the same job that then performs the Pages deploy, it writes a small public
+// manifest (dist/expected-content.json, deployed alongside the site) recording
+// the exact commit and the exact {title, link} that build produced. Because
+// that file only ever reaches production as part of a deploy job whose Pages
+// deploy step itself succeeded, fetching it from the live site is already
+// proof of a successful deployment - no separate check against GitHub's
+// Actions history is needed before trusting it. See docs/pi-production-check.md
+// for the full contract and how the Pi-side check is meant to use it.
 import assert from 'node:assert/strict';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const SITE = 'https://cohenholmes.co.uk';
@@ -170,20 +179,32 @@ async function selfTest() {
   console.log('Production MCP check self-test passed (JSON, SSE, stale site, wrong title/link, transport and tool errors).');
 }
 
-const [mode, builtIndex] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const [mode, builtIndex] = args;
 if (mode === '--self-test') {
   await selfTest();
 } else if (mode === '--expected') {
   const expected = latestFromIndex(readFileSync(builtIndex, 'utf8'));
   const json = JSON.stringify(expected);
+
+  const manifestFlag = args.indexOf('--write-manifest');
+  if (manifestFlag !== -1) {
+    const manifestPath = args[manifestFlag + 1];
+    const commitFlag = args.indexOf('--commit');
+    const commit = commitFlag !== -1 ? args[commitFlag + 1] : null;
+    assert(manifestPath, '--write-manifest needs a path');
+    assert(commit, '--write-manifest also needs --commit <sha>');
+    writeFileSync(manifestPath, JSON.stringify({ commit, ...expected }, null, 2) + '\n');
+  }
+
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'latest=' + json + '\n');
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY,
       '### This deploy\n\nLatest post in the build: **' + expected.title + '** → ' + expected.link +
-      '\n\n**Live verification status: not currently running anywhere.** It\'s intended ' +
-      'to move to the Pi monitoring setup (see docs/pi-production-check.md), but that ' +
-      'hasn\'t been installed or tested yet — this deploy has no automated check that ' +
-      'the live site or MCP Worker actually serve it.\n');
+      '\n\n**Live verification status: not currently running anywhere.** The expected-content ' +
+      'manifest this deploy publishes (see docs/pi-production-check.md) is meant to move to the ' +
+      'Pi monitoring setup, but that hasn\'t been installed or tested yet — this deploy has no ' +
+      'automated check that the live site or MCP Worker actually serve it.\n');
   }
   if (!process.env.GITHUB_OUTPUT && !process.env.GITHUB_STEP_SUMMARY) console.log(json);
 } else {

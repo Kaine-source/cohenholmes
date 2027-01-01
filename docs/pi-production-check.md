@@ -19,59 +19,61 @@ IP and isn't affected, which is why this check belongs there instead.
 **Nothing here is wired up yet.** This is the handoff only — the actual cron/script
 install on the Pi, and any Cloudflare-side change, is a separate, reviewed step.
 
+## The expected-content manifest (repo-side contract)
+
+This is the contract the check relies on, and it stands on its own regardless of
+whether or when the Pi side is actually installed — it's produced entirely by
+`deploy.yml`, already shipping on every deploy.
+
+Right after `npm run build` succeeds, and before the `Deploy` step runs, the
+workflow writes `dist/expected-content.json`:
+
+```json
+{ "commit": "<full 40-char sha>", "title": "...", "link": "https://cohenholmes.co.uk/blog/.../" }
+```
+
+Because Astro's build already copies `dist/` wholesale into what `wrangler pages
+deploy` publishes, this file ships to `https://cohenholmes.co.uk/expected-content.json`
+as part of the exact same job run that performs the Pages deploy — not a
+separate step, not a rebuild, the same `dist/` directory. **That ordering is the
+whole point**: the manifest can only ever reach production by riding along with a
+deploy whose own `Deploy` step succeeded. There's no other path content takes to
+get there. Fetching it from the live site and finding it present *is* the proof
+it came from a successful deployment — nothing further needs confirming against
+GitHub's own Actions history.
+
+(An earlier version of this design had the Pi check out the commit named in a
+separate `deployed-commit.txt` and rebuild it locally, with a guard that cross-
+checked that SHA against the last 20 successful `deploy.yml` runs before trusting
+it. That guard was weaker than it looked: matching *some* run's head SHA doesn't
+guarantee *that specific run's* Pages deploy step actually succeeded, only that a
+run with that head commit existed. The manifest above replaces both the file and
+the guard — there's no SHA to validate and no local build to run at all.)
+
 ## What the check needs to do
 
-1. **Get the commit that's actually deployed — don't assume it's whatever `main` is
-   right now.** `main` can move between a deploy and whenever the Pi's check happens
-   to run, and building the wrong commit would compare the live site against a build
-   that was never actually shipped. Each deploy now writes its own commit to a small
-   public file, so fetch the deployed commit from the same place the live site itself
-   reports it — **then confirm it against GitHub's own record before trusting it,
-   not just the live site's say-so.** `deployed-commit.txt` is fetched over the open
-   internet, and the next step runs `npm ci` (arbitrary install scripts) and a full
-   build against whatever SHA this returns — check it out and build it only once
-   GitHub's own deploy history confirms it's real, not on the file's content alone:
+1. Fetch the manifest and pull out the `{title, link}` pair:
    ```sh
-   DEPLOYED_SHA="$(curl -fsS https://cohenholmes.co.uk/deployed-commit.txt)"
-
-   # Shape-check first: deployed-commit.txt is plain text served over the open
-   # internet, so confirm it's actually a 40-char hex SHA before it goes anywhere
-   # near a query string, a checkout, or a build.
-   if ! [[ "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-     echo "deployed-commit.txt returned something that isn't a 40-char hex SHA:" \
-          "'$DEPLOYED_SHA' — refusing to use it." >&2
-     exit 1
-   fi
-
-   # Trust, but verify: only check out a SHA that GitHub's own Actions history shows
-   # as the head of an actual successful `deploy` run on main — not just whatever
-   # deployed-commit.txt happens to contain.
-   trusted="$(gh api "repos/Kaine-source/cohenholmes/actions/workflows/deploy.yml/runs?status=success&branch=main&per_page=20" \
-     --jq ".workflow_runs[] | select(.head_sha == \"$DEPLOYED_SHA\") | .head_sha" | head -1)"
-   if [ -z "$trusted" ]; then
-     echo "deployed-commit.txt reports $DEPLOYED_SHA, which isn't among the last 20" \
-          "successful deploy runs on main — refusing to check it out or build it." >&2
-     exit 1
-   fi
-
-   git fetch origin main
-   git checkout "$DEPLOYED_SHA"
+   EXPECTED_LATEST_POST="$(curl -fsS https://cohenholmes.co.uk/expected-content.json \
+     | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(JSON.stringify({title:d.title,link:d.link}))')"
    ```
-   This needs the same `gh`-authenticated token as the issue-reporting step below (read
-   access to Actions runs is enough; no write scope needed for this part).
-2. Build exactly that commit and get its expected `{title, link}`:
+   (`jq -c '{title,link}'` works identically if the Pi already has `jq`; the `node -e`
+   form above needs nothing beyond what the check itself already requires.)
+2. Feed that straight into the live check:
    ```sh
-   npm ci && npm run build
-   node scripts/check-production-mcp.mjs --expected dist/blog/index.html
+   export EXPECTED_LATEST_POST
+   node scripts/check-production-mcp.mjs
    ```
-   prints that JSON (also written to `$GITHUB_STEP_SUMMARY` if set, which won't be the
-   case on the Pi — so it lands on stdout).
-3. Feed that into the live check:
-   ```sh
-   EXPECTED_LATEST_POST='<json from step 2>' node scripts/check-production-mcp.mjs
-   ```
-   Exit 0 = public blog index and the MCP Worker both agree with the deployed commit.
+   Exit 0 = public blog index and the MCP Worker both agree with what's actually live.
    Exit 1 = they don't, or either is unreachable — the printed error says which.
+
+No `git checkout`, no `npm ci`, no `npm run build`, and no GitHub token needed for
+any of this — `check-production-mcp.mjs` itself has no dependencies, so the Pi
+only needs a copy of this one file and a working `node`. Keep that copy updated
+by pulling this repo occasionally (daily is plenty — the script's logic changes
+rarely and, unlike before, doesn't need to track the exact deployed commit at
+all); that update cadence is now fully decoupled from how often the check itself
+runs, and from whether the Pi install has happened yet at all.
 
 Run `node scripts/check-production-mcp.mjs --self-test` any time to sanity-check the
 script itself (offline, no network) before relying on it.
@@ -119,11 +121,16 @@ whatever runs on the Pi — a separate credential/secret decision, not made here
   leading one, specifically because it doesn't loosen protection for anyone else).
 - No cron, systemd timer, or script is installed on the Pi by this PR.
 - No live verification is currently running anywhere — see the status note at the top.
+- The check itself (steps 1-2 above) needs no `gh` token and no GitHub API access at
+  all - only the separate issue-reporting flow below does, and only for its own
+  `issues: write` calls.
 
 ## Suggested schedule
 
-Short-interval polling (e.g. every 15 minutes, matching the old monitor's cadence)
-is reasonable given the check is cheap and idempotent. Tighter, deploy-triggered
-timing would need the Pi to watch this repo's deploys some other way (e.g. polling
-the Actions API for new `deploy` job successes) — worth doing later, not required
-for this to be useful from day one.
+Short-interval polling (e.g. every 15 minutes, matching the old monitor's cadence) is
+even cheaper now than before: the check is two `curl`s and a comparison, with no
+local build in the loop at all, so there's no real cost argument against running it
+more often than that if you want tighter detection. Deploy-triggered timing would
+still need the Pi to watch this repo's deploys some other way (e.g. polling the
+Actions API for new `deploy` job successes) - worth doing later, not required for
+this to be useful from day one.

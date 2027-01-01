@@ -19,11 +19,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Record the commit this build is
-        run: echo -n "${{ github.sha }}" > public/deployed-commit.txt
-
       - name: Build
         run: npm run build
+
+      - name: Write expected-content manifest
+        continue-on-error: true
+        run: node scripts/check-production-mcp.mjs --expected dist/blog/index.html --write-manifest dist/expected-content.json --commit ${{ github.sha }}
 
       - name: Deploy
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
@@ -31,10 +32,6 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy
-
-      - name: Record latest post from the deployed build
-        continue-on-error: true
-        run: node scripts/check-production-mcp.mjs --expected dist/blog/index.html
 
 # Live verification against the public site and the MCP Worker used to run here
 # as a second job, straight after deploy. GitHub-hosted runners get a 403 from
@@ -44,6 +41,17 @@ jobs:
 # non-residential visitor. The Pages deploy above is unaffected either way: it
 # was never gated on this check, and still isn't.
 #
-# Intended replacement: the Pi monitoring setup (see docs/pi-production-check.md
-# for what it needs to do and why). NOT YET installed or tested there — until
-# it is, no automated check verifies the live site/MCP against what's deployed.
+# "Write expected-content manifest" runs after Build but before Deploy, so
+# dist/expected-content.json - {commit, title, link} for exactly this build -
+# is part of what Deploy actually publishes. Its presence on the live site is
+# itself the proof it came from a successful deploy: there's no other way
+# content reaches production. That's deliberately stronger than cross-checking
+# a commit against GitHub's own history of past successful runs, which an
+# earlier design here relied on and which doesn't actually guarantee THIS
+# commit's Pages deploy step succeeded, only that some run with that head SHA
+# once did.
+#
+# Intended replacement for live verification: the Pi monitoring setup (see
+# docs/pi-production-check.md for what it needs to do and why). NOT YET
+# installed or tested there — until it is, no automated check verifies the
+# live site/MCP against what's deployed.
