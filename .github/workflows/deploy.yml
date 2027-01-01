@@ -24,6 +24,15 @@ jobs:
       - name: Build
         run: npm run build
 
+      # No continue-on-error here, deliberately: this writes the expected-content
+      # manifest that's published alongside the site (and, below, as an artifact) -
+      # if it can't be generated or fails its own strict validation, the job should
+      # fail loudly rather than ship a deploy with a missing or wrong manifest and
+      # have that read, downstream, as "no evidence" or worse "healthy".
+      - name: Write expected-content manifest
+        id: expected
+        run: node scripts/check-production-mcp.mjs --expected dist/blog/index.html --write-manifest dist/expected-content.json --commit ${{ github.sha }} --run-id ${{ github.run_id }}
+
       - name: Deploy
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
@@ -31,10 +40,16 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy
 
-      - name: Record latest post from the deployed build
-        id: expected
-        continue-on-error: true
-        run: node scripts/check-production-mcp.mjs --expected dist/blog/index.html
+      # Independently fetchable via the Actions API (GET .../actions/runs/{run_id}/artifacts),
+      # tied to this exact run - a consumer can select "the latest successful deploy run"
+      # by its own independent means and pull its manifest from here, rather than trusting
+      # whatever dist/expected-content.json the live site happens to be serving right now.
+      - name: Upload expected-content manifest artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: expected-content-manifest
+          path: dist/expected-content.json
+          retention-days: 90
 
   mcp-health:
     name: Check public blog MCP

@@ -1,10 +1,28 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const SITE = 'https://cohenholmes.co.uk';
 const MCP = 'https://cohenholmes-blog-mcp.kaine-cohen.workers.dev/mcp';
 const PROTOCOL = '2025-03-26';
+const MANIFEST_SCHEMA_VERSION = 1;
+
+// The expected-content manifest is published both publicly (dist/expected-content.json,
+// served at SITE/expected-content.json) and as a GitHub Actions artifact attached to the
+// exact run that produced it - whoever consumes either copy should validate it just as
+// strictly as the producer does before trusting a single field. schemaVersion is pinned
+// rather than assumed, since a consumer built against an older or newer shape should
+// refuse rather than silently misread a field that moved or changed meaning.
+function validateManifest(m) {
+  assert(m && typeof m === 'object' && !Array.isArray(m), 'manifest must be a JSON object');
+  assert(m.schemaVersion === MANIFEST_SCHEMA_VERSION, `manifest schemaVersion must be ${MANIFEST_SCHEMA_VERSION}, got ${JSON.stringify(m.schemaVersion)}`);
+  assert(typeof m.commit === 'string' && /^[0-9a-f]{40}$/.test(m.commit), 'manifest commit must be a 40-character hex SHA');
+  assert(typeof m.runId === 'string' && m.runId.length > 0, 'manifest runId must be a non-empty string');
+  assert(typeof m.builtAt === 'string' && !Number.isNaN(Date.parse(m.builtAt)), 'manifest builtAt must be a valid ISO-8601 timestamp');
+  assert(typeof m.title === 'string' && m.title.length > 0, 'manifest title must be a non-empty string');
+  assert(typeof m.link === 'string' && m.link.startsWith(SITE + '/'), `manifest link must be an absolute URL under ${SITE}`);
+  return m;
+}
 
 function latestFromIndex(html) {
   // The Astro blog index renders published posts in descending date order.
@@ -108,7 +126,37 @@ async function check(expected, fetcher = fetch) {
   assert.deepEqual(mcpLatest, expected, 'MCP is reachable but returned the wrong latest title or URL: expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(mcpLatest));
 }
 
+function testValidateManifest() {
+  const valid = {
+    schemaVersion: MANIFEST_SCHEMA_VERSION,
+    commit: 'a'.repeat(40),
+    runId: '123456',
+    builtAt: new Date().toISOString(),
+    title: 'A post',
+    link: SITE + '/blog/a-post/',
+  };
+  validateManifest(valid); // must not throw
+
+  const breaks = {
+    'schemaVersion must be 1': { ...valid, schemaVersion: 2 },
+    'schemaVersion must be 1 when missing': (() => { const { schemaVersion, ...rest } = valid; return rest; })(),
+    'commit must be 40 hex chars': { ...valid, commit: 'not-a-sha' },
+    'commit must be 40 hex chars when short': { ...valid, commit: 'abc123' },
+    'runId must be non-empty': { ...valid, runId: '' },
+    'runId must be a string': { ...valid, runId: 123456 },
+    'builtAt must be a valid date': { ...valid, builtAt: 'not-a-date' },
+    'title must be non-empty': { ...valid, title: '' },
+    'link must be under SITE': { ...valid, link: 'https://evil.example/blog/a-post/' },
+  };
+  for (const [label, broken] of Object.entries(breaks)) {
+    assert.throws(() => validateManifest(broken), undefined, 'validateManifest should reject: ' + label);
+  }
+  assert.throws(() => validateManifest(null), /must be a JSON object/);
+  assert.throws(() => validateManifest([valid]), /must be a JSON object/);
+}
+
 async function selfTest() {
+  testValidateManifest();
   const template = (slug, title) => '<a class="title-link" href="/blog/' + slug + '/" data-astro-cid-example><span>date</span><h2>' + title + '</h2></a>';
   const index = template('new', 'A &amp; B&#39;s') + template('old', 'Older');
   const expected = { link: SITE + '/blog/new/', title: "A & B's" };
@@ -147,11 +195,33 @@ async function selfTest() {
   console.log('Production MCP check self-test passed (JSON, SSE, stale site, wrong title/link, transport and tool errors).');
 }
 
-const [mode, builtIndex] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const [mode, builtIndex] = args;
 if (mode === '--self-test') {
   await selfTest();
 } else if (mode === '--expected') {
-  const expected = JSON.stringify(latestFromIndex(readFileSync(builtIndex, 'utf8')));
+  const latest = latestFromIndex(readFileSync(builtIndex, 'utf8'));
+  const expected = JSON.stringify(latest);
+
+  const manifestFlag = args.indexOf('--write-manifest');
+  if (manifestFlag !== -1) {
+    const manifestPath = args[manifestFlag + 1];
+    const commitFlag = args.indexOf('--commit');
+    const runIdFlag = args.indexOf('--run-id');
+    const commit = commitFlag !== -1 ? args[commitFlag + 1] : null;
+    const runId = runIdFlag !== -1 ? args[runIdFlag + 1] : null;
+    assert(manifestPath, '--write-manifest needs a path');
+    assert(commit && runId, '--write-manifest also needs --commit <sha> and --run-id <id>');
+    const manifest = validateManifest({
+      schemaVersion: MANIFEST_SCHEMA_VERSION,
+      commit,
+      runId,
+      builtAt: new Date().toISOString(),
+      ...latest,
+    });
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  }
+
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'latest=' + expected + '\n');
   else console.log(expected);
 } else {
