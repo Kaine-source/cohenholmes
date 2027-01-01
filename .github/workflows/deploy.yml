@@ -40,10 +40,18 @@ jobs:
       # tied to this exact run and attempt - a consumer can select "the latest successful
       # deploy" by its own independent means and pull its manifest from here, rather than
       # trusting whatever dist/expected-content.json the live site happens to be serving.
+      #
+      # The name is attempt-qualified (...-attempt-N) deliberately: if this run is ever
+      # re-run (in full, or as a "re-run failed jobs" that reruns this job too), GitHub's
+      # list-artifacts-for-a-run API returns artifacts from every attempt of that run
+      # together, with no documented, reliable ordering. A bare "find the artifact named
+      # expected-content-manifest" could silently pick either attempt's artifact. Baking
+      # the attempt number into the name itself makes the lookup an exact match, not a
+      # "most likely" guess.
       - name: Upload expected-content manifest artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: expected-content-manifest
+          name: expected-content-manifest-attempt-${{ github.run_attempt }}
           path: dist/expected-content.json
           retention-days: 90
 
