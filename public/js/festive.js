@@ -1,12 +1,9 @@
 (() => {
-  // Festive window: all of December through 6 January — checked against the
-  // viewer's own clock each visit, so this turns itself on and off every year
-  // without a rebuild.
+  // Festive window: December only, stopping by New Year's Day — checked
+  // against the viewer's own clock each visit, so this turns itself on and
+  // off every year without a rebuild.
   function isFestiveSeason(date) {
-    const month = date.getMonth(); // 0-indexed: 11 = December, 0 = January
-    if (month === 11) return true;
-    if (month === 0) return date.getDate() <= 6;
-    return false;
+    return date.getMonth() === 11; // 0-indexed: 11 = December
   }
   if (!isFestiveSeason(new Date())) return;
 
